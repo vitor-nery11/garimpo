@@ -87,7 +87,6 @@ export function BrainTestChatModal({
   const [city, setCity] = useState('São Paulo');
   const [diagnostic, setDiagnostic] = useState<SiteDiagnostic>('so_instagram');
 
-  // Screen simulator state
   const [messages, setMessages] = useState<SimMessage[]>([]);
   const [draft, setDraft] = useState('');
   const [isThinking, setIsThinking] = useState(false);
@@ -95,7 +94,6 @@ export function BrainTestChatModal({
   const [engineBadge, setEngineBadge] = useState<string>('Aguardando envio');
   const [errorText, setErrorText] = useState<string | null>(null);
 
-  // Real WhatsApp alert-number test state
   const [waTargetPhone, setWaTargetPhone] = useState(
     connectionConfig.alertPhone || '5573988323477'
   );
@@ -111,7 +109,6 @@ export function BrainTestChatModal({
     [brain, companyName, city, niche]
   );
 
-  // Locate the real lead in context matching either waTestLeadId or the alert phone digits
   const liveWaLead = useMemo(() => {
     if (waTestLeadId) {
       const byId = leads.find((l) => l.id === waTestLeadId);
@@ -139,7 +136,7 @@ export function BrainTestChatModal({
     setHandedOff(false);
     setErrorText(null);
     setDraft('');
-    setEngineBadge(backendMode === 'api' ? 'Pronto (API)' : 'Simulação Local (Offline)');
+    setEngineBadge(backendMode === 'api' ? 'Pronto (API)' : 'Simulação Local');
   };
 
   useEffect(() => {
@@ -207,8 +204,8 @@ export function BrainTestChatModal({
 
         setEngineBadge(
           res.provider_used === 'offline_heuristic'
-            ? 'Heurística Local (sem chave IA)'
-            : `${res.provider_used.toUpperCase()} • ${res.model_used}`
+            ? 'Heurística Local'
+            : `${res.provider_used.toUpperCase()} · ${res.model_used}`
         );
 
         if (res.action === 'handoff') {
@@ -252,7 +249,7 @@ export function BrainTestChatModal({
         }
       } else {
         await new Promise((r) => setTimeout(r, 450));
-        setEngineBadge('Simulação Local (API offline)');
+        setEngineBadge('Simulação Local');
         const triggers = brain.handoffTriggers
           .split(',')
           .map((t) => t.trim().toLowerCase())
@@ -329,7 +326,7 @@ export function BrainTestChatModal({
     try {
       await garimpoApi.deleteLead(liveWaLead.id);
       setWaTestLeadId(null);
-      pushToast('Lead de teste removido', 'Seu Kanban e Chat estão limpos novamente.', 'info');
+      pushToast('Lead de teste removido', 'Kanban e Chat limpos novamente.', 'info');
       void retryApiConnection();
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Erro ao remover lead de teste.';
@@ -340,153 +337,150 @@ export function BrainTestChatModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6">
-      <div className="w-full max-w-3xl rounded-2xl bg-slate-900 border border-slate-700/80 shadow-2xl flex flex-col max-h-[90vh] overflow-hidden">
+    <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-3 sm:p-6">
+      <div className="w-full max-w-3xl rounded-lg bg-[#202020] border border-[#333333] shadow-2xl shadow-black/60 flex flex-col max-h-[90vh] overflow-hidden">
         {/* Header */}
-        <div className="px-5 py-4 border-b border-slate-800 bg-slate-950/60 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="w-10 h-10 rounded-xl bg-violet-500/20 border border-violet-500/40 flex items-center justify-center text-violet-300 shrink-0">
-              {mode === 'screen' ? (
-                <Bot className="w-5 h-5" />
-              ) : (
-                <Smartphone className="w-5 h-5 text-emerald-400" />
-              )}
-            </div>
+        <div className="px-5 py-3.5 border-b border-[#2B2B2B] flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            {mode === 'screen' ? (
+              <Bot className="w-4 h-4 text-[#C09EEB] shrink-0" />
+            ) : (
+              <Smartphone className="w-4 h-4 text-[#7CC49A] shrink-0" />
+            )}
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
-                <h3 className="text-base font-bold text-white">
-                  Testar Modelo — Cérebro da IA
+                <h3 className="text-sm font-semibold text-[#EFEFEF]">
+                  Testar modelo — Cérebro da IA
                 </h3>
                 {mode === 'screen' && (
-                  <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-semibold bg-violet-500/15 text-violet-300 border border-violet-500/30">
+                  <span className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-[#2E243B] text-[#C09EEB]">
                     {engineBadge}
                   </span>
                 )}
               </div>
-              <p className="text-xs text-slate-400 truncate">
+              <p className="text-xs text-[#8A8985] truncate">
                 {mode === 'screen'
-                  ? 'Converse na tela como um cliente real usando o prompt atual do editor.'
-                  : 'Dispare a 1ª mensagem para o seu número pessoal de alertas e converse ao vivo no WhatsApp.'}
+                  ? 'Simule um cliente real usando o prompt atual do editor.'
+                  : 'Envie a 1ª mensagem para seu número pessoal e converse ao vivo.'}
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 shrink-0">
             {mode === 'screen' && (
               <button
                 type="button"
                 onClick={() => resetConversation()}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-200 border border-slate-700 transition cursor-pointer"
-                title="Reiniciar conversa simulada"
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white/[0.06] hover:bg-white/[0.1] text-xs text-[#DFDFDD] transition-colors cursor-pointer"
+                title="Reiniciar conversa"
               >
-                <RotateCcw className="w-3.5 h-3.5" />
+                <RotateCcw className="w-3 h-3" />
                 Reiniciar
               </button>
             )}
             <button
               type="button"
               onClick={onClose}
-              className="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer"
+              className="p-1.5 rounded-md text-[#8A8985] hover:text-[#EFEFEF] hover:bg-white/[0.06] transition-colors cursor-pointer"
               aria-label="Fechar simulador"
             >
-              <X className="w-5 h-5" />
+              <X className="w-4 h-4" />
             </button>
           </div>
         </div>
 
-        {/* Mode Switcher Tabs */}
-        <div className="px-5 py-2.5 border-b border-slate-800 bg-slate-900 flex flex-wrap items-center gap-2">
+        {/* Mode Tabs */}
+        <div className="px-5 py-2 border-b border-[#2B2B2B] flex flex-wrap items-center gap-1.5">
           <button
             type="button"
             onClick={() => setMode('screen')}
-            className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold border transition cursor-pointer ${
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
               mode === 'screen'
-                ? 'bg-violet-500/20 text-violet-200 border-violet-500/40'
-                : 'bg-slate-950 text-slate-400 border-slate-800 hover:text-slate-200'
+                ? 'bg-white/[0.09] text-[#EFEFEF]'
+                : 'text-[#8A8985] hover:text-[#EFEFEF] hover:bg-white/[0.04]'
             }`}
           >
             <MessageSquare className="w-3.5 h-3.5" />
-            Chat Simulado (Na Tela)
+            Chat simulado
           </button>
 
           <button
             type="button"
             onClick={() => setMode('whatsapp')}
-            className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold border transition cursor-pointer ${
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
               mode === 'whatsapp'
-                ? 'bg-emerald-500/20 text-emerald-200 border-emerald-500/40'
-                : 'bg-slate-950 text-slate-400 border-slate-800 hover:text-slate-200'
+                ? 'bg-white/[0.09] text-[#EFEFEF]'
+                : 'text-[#8A8985] hover:text-[#EFEFEF] hover:bg-white/[0.04]'
             }`}
           >
             <Smartphone className="w-3.5 h-3.5" />
-            Testar no Meu WhatsApp ({connectionConfig.alertPhone || 'Alerta Pessoal'})
+            Testar no WhatsApp ({connectionConfig.alertPhone || 'Alerta pessoal'})
           </button>
         </div>
 
-        {/* Simulated Lead Profile Bar */}
-        <div className="px-5 py-3 border-b border-slate-800 bg-slate-900/90 grid grid-cols-1 sm:grid-cols-4 gap-2.5">
+        {/* Profile Bar */}
+        <div className="px-5 py-2.5 border-b border-[#2B2B2B] bg-[#1C1C1C] grid grid-cols-1 sm:grid-cols-4 gap-2">
           <input
             type="text"
             value={companyName}
             onChange={(e) => setCompanyName(e.target.value)}
             placeholder="Nome da empresa teste"
-            className="px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none focus:border-violet-500/60"
+            className="px-2.5 py-1.5 rounded-md bg-[#191919] border border-[#2F2F2F] text-xs text-[#EFEFEF] focus:outline-none focus:border-[#525252]"
           />
           <input
             type="text"
             value={niche}
             onChange={(e) => setNiche(e.target.value)}
             placeholder="Nicho"
-            className="px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none focus:border-violet-500/60"
+            className="px-2.5 py-1.5 rounded-md bg-[#191919] border border-[#2F2F2F] text-xs text-[#EFEFEF] focus:outline-none focus:border-[#525252]"
           />
           <input
             type="text"
             value={city}
             onChange={(e) => setCity(e.target.value)}
             placeholder="Cidade"
-            className="px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none focus:border-violet-500/60"
+            className="px-2.5 py-1.5 rounded-md bg-[#191919] border border-[#2F2F2F] text-xs text-[#EFEFEF] focus:outline-none focus:border-[#525252]"
           />
           <select
             value={diagnostic}
             onChange={(e) => setDiagnostic(e.target.value as SiteDiagnostic)}
-            className="px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none focus:border-violet-500/60"
+            className="px-2.5 py-1.5 rounded-md bg-[#191919] border border-[#2F2F2F] text-xs text-[#EFEFEF] focus:outline-none focus:border-[#525252]"
           >
-            <option value="sem_site">🔴 Sem Site</option>
-            <option value="so_instagram">🟡 Só Instagram</option>
-            <option value="possui_site">🟢 Possui Site</option>
+            <option value="sem_site">Sem site</option>
+            <option value="so_instagram">Só Instagram / Bio</option>
+            <option value="possui_site">Possui site</option>
           </select>
         </div>
 
         {mode === 'screen' ? (
           <>
-            {/* Screen Chat Feed */}
-            <div className="flex-1 overflow-y-auto p-5 space-y-3 bg-slate-950/75 min-h-[300px]">
+            <div className="flex-1 overflow-y-auto p-5 space-y-3 bg-[#191919] min-h-[300px]">
               {messages.map((msg) => {
                 if (msg.sender === 'handoff') {
                   return (
                     <div
                       key={msg.id}
-                      className="rounded-2xl border border-amber-500/40 bg-amber-500/10 p-4 space-y-2 shadow-lg"
+                      className="rounded-lg border border-[#473924] bg-[#26211B] p-3.5 space-y-1.5"
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-amber-300">
-                          <Flame className="w-4 h-4 text-amber-400" />
-                          Function Calling: transferir_para_humano() acionada!
+                        <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#E9B96E]">
+                          <Flame className="w-3.5 h-3.5" />
+                          transferir_para_humano() acionada
                         </span>
-                        <span className="text-[10px] font-mono text-amber-300/70">
+                        <span className="text-[10px] font-mono text-[#8A8985]">
                           {msg.timeLabel}
                         </span>
                       </div>
-                      <p className="text-sm text-amber-100 leading-relaxed">{msg.text}</p>
-                      <div className="flex flex-wrap items-center gap-2 pt-1 text-[11px] text-amber-300/90">
+                      <p className="text-[13px] text-[#EFEFEF] leading-relaxed">{msg.text}</p>
+                      <div className="flex flex-wrap items-center gap-2 pt-0.5 text-[11px] text-[#9B9A97]">
                         {msg.reason && (
-                          <span className="px-2 py-0.5 rounded bg-amber-500/20 font-mono">
+                          <span className="px-1.5 py-0.5 rounded bg-[#392E1E] text-[#E9B96E] font-mono">
                             motivo: {msg.reason}
                           </span>
                         )}
                         <span>
-                          Em produção: a IA pausaria este contato e enviaria alerta para{' '}
-                          <strong className="font-mono">
+                          Em produção: pausa a IA e alerta{' '}
+                          <strong className="font-mono text-[#DFDFDD]">
                             {connectionConfig.alertPhone || 'seu WhatsApp'}
                           </strong>
                           .
@@ -500,27 +494,27 @@ export function BrainTestChatModal({
                   return (
                     <div
                       key={msg.id}
-                      className="rounded-2xl border border-sky-500/40 bg-sky-500/10 p-4 space-y-2 shadow-lg"
+                      className="rounded-lg border border-[#2C3F52] bg-[#1C242D] p-3.5 space-y-1.5"
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-sky-300">
-                          <AlertTriangle className="w-4 h-4 text-sky-400" />
-                          Function Calling: alertar_canal_inadequado() acionada!
+                        <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#7BB5E8]">
+                          <AlertTriangle className="w-3.5 h-3.5" />
+                          alertar_canal_inadequado() acionada
                         </span>
-                        <span className="text-[10px] font-mono text-sky-300/70">
+                        <span className="text-[10px] font-mono text-[#8A8985]">
                           {msg.timeLabel}
                         </span>
                       </div>
-                      <p className="text-sm text-sky-100 leading-relaxed">{msg.text}</p>
-                      <div className="flex flex-wrap items-center gap-2 pt-1 text-[11px] text-sky-300/90">
+                      <p className="text-[13px] text-[#EFEFEF] leading-relaxed">{msg.text}</p>
+                      <div className="flex flex-wrap items-center gap-2 pt-0.5 text-[11px] text-[#9B9A97]">
                         {msg.alternativeChannel && (
-                          <span className="px-2 py-0.5 rounded bg-sky-500/20 font-mono">
-                            canal alternativo: {msg.alternativeChannel}
+                          <span className="px-1.5 py-0.5 rounded bg-[#1E2D3D] text-[#7BB5E8] font-mono">
+                            canal: {msg.alternativeChannel}
                           </span>
                         )}
                         <span>
-                          Em produção: a IA pausa para não insistir na recepção e envia alerta ⚠️ para{' '}
-                          <strong className="font-mono">
+                          Em produção: pausa a IA e envia alerta para{' '}
+                          <strong className="font-mono text-[#DFDFDD]">
                             {connectionConfig.alertPhone || 'seu WhatsApp'}
                           </strong>
                           .
@@ -537,21 +531,21 @@ export function BrainTestChatModal({
                     className={`flex ${isLead ? 'justify-end' : 'justify-start'}`}
                   >
                     <div
-                      className={`max-w-[82%] rounded-2xl px-3.5 py-2.5 border shadow ${
+                      className={`max-w-[82%] rounded-lg px-3.5 py-2.5 border ${
                         isLead
-                          ? 'bg-emerald-950/70 border-emerald-500/35 text-emerald-50 rounded-tr-sm'
-                          : 'bg-violet-950/55 border-violet-500/30 text-slate-100 rounded-tl-sm'
+                          ? 'bg-[#1D2A24] border-[#2B3F35] text-[#E6E6E5]'
+                          : 'bg-[#241E2B] border-[#352C40] text-[#E6E6E5]'
                       }`}
                     >
                       <div className="flex items-center justify-between gap-3 mb-1">
                         <span
-                          className={`inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider ${
-                            isLead ? 'text-emerald-300' : 'text-violet-300'
+                          className={`inline-flex items-center gap-1 text-[10.5px] font-medium ${
+                            isLead ? 'text-[#7CC49A]' : 'text-[#C09EEB]'
                           }`}
                         >
                           {isLead ? (
                             <>
-                              <User className="w-3 h-3" /> Você (simulando cliente)
+                              <User className="w-3 h-3" /> Você (cliente)
                             </>
                           ) : (
                             <>
@@ -559,11 +553,13 @@ export function BrainTestChatModal({
                             </>
                           )}
                         </span>
-                        <span className="text-[10px] font-mono text-slate-500">
+                        <span className="text-[10px] font-mono text-[#6F6E69]">
                           {msg.timeLabel}
                         </span>
                       </div>
-                      <p className="text-sm leading-relaxed whitespace-pre-wrap">{msg.text}</p>
+                      <p className="text-[13.5px] leading-relaxed whitespace-pre-wrap">
+                        {msg.text}
+                      </p>
                     </div>
                   </div>
                 );
@@ -571,15 +567,15 @@ export function BrainTestChatModal({
 
               {isThinking && (
                 <div className="flex justify-start">
-                  <div className="inline-flex items-center gap-2 px-3.5 py-2 rounded-2xl bg-violet-950/40 border border-violet-500/30 text-xs text-violet-200">
+                  <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-md bg-[#241E2B] border border-[#352C40] text-xs text-[#C09EEB]">
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    IA pensando na resposta...
+                    Gerando resposta...
                   </div>
                 </div>
               )}
 
               {errorText && (
-                <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-200">
+                <div className="rounded-md border border-[#472B29] bg-[#261B1A] px-3 py-2 text-xs text-[#F19A96]">
                   {errorText}
                 </div>
               )}
@@ -587,12 +583,11 @@ export function BrainTestChatModal({
               <div ref={endRef} />
             </div>
 
-            {/* Quick Test Scenarios + Input */}
-            <div className="p-4 border-t border-slate-800 bg-slate-900 space-y-3">
+            <div className="p-3.5 border-t border-[#2B2B2B] bg-[#202020] space-y-2.5">
               <div className="flex flex-wrap items-center gap-1.5">
-                <span className="inline-flex items-center gap-1 text-[11px] text-slate-400 mr-1">
-                  <Sparkles className="w-3 h-3 text-violet-400" />
-                  Testes rápidos:
+                <span className="inline-flex items-center gap-1 text-[11px] text-[#7F7E7A] mr-1">
+                  <Sparkles className="w-3 h-3 text-[#C09EEB]" />
+                  Testes:
                 </span>
                 {QUICK_LEAD_REPLIES.map((promptText, idx) => (
                   <button
@@ -600,7 +595,7 @@ export function BrainTestChatModal({
                     type="button"
                     disabled={isThinking || handedOff}
                     onClick={() => void sendLeadMessage(promptText)}
-                    className="px-2.5 py-1 rounded-lg bg-slate-950 hover:bg-slate-800 disabled:opacity-40 text-[11px] text-slate-300 border border-slate-800 transition cursor-pointer"
+                    className="px-2 py-1 rounded bg-[#191919] hover:bg-[#2A2A2A] disabled:opacity-40 text-[11px] text-[#B4B4B2] border border-[#2F2F2F] transition-colors cursor-pointer"
                   >
                     {promptText.length > 42 ? `${promptText.slice(0, 42)}...` : promptText}
                   </button>
@@ -621,48 +616,45 @@ export function BrainTestChatModal({
                   onChange={(e) => setDraft(e.target.value)}
                   placeholder={
                     handedOff
-                      ? 'A IA pausou após o transbordo. Clique em "Reiniciar" para testar novamente.'
-                      : 'Digite como se fosse o dono da empresa respondendo no WhatsApp...'
+                      ? 'IA pausada após transbordo. Clique em "Reiniciar" para testar novamente.'
+                      : 'Digite como o dono da empresa respondendo no WhatsApp...'
                   }
-                  className="flex-1 px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-violet-500/60 disabled:opacity-50"
+                  className="flex-1 px-3 py-2 rounded-md bg-[#191919] border border-[#2F2F2F] text-[13.5px] text-[#EFEFEF] placeholder:text-[#6F6E69] focus:outline-none focus:border-[#525252] disabled:opacity-50"
                 />
                 <button
                   type="submit"
                   disabled={!draft.trim() || isThinking || handedOff}
-                  className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-violet-500 hover:bg-violet-400 disabled:bg-slate-800 disabled:text-slate-500 text-white font-semibold text-sm transition cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md bg-[#EBEBEB] hover:bg-white disabled:bg-[#2A2A2A] disabled:text-[#6F6E69] text-[#191919] font-medium text-xs transition-colors cursor-pointer"
                 >
-                  <Send className="w-4 h-4" />
+                  <Send className="w-3.5 h-3.5" />
                   Enviar
                 </button>
               </form>
             </div>
           </>
         ) : (
-          /* Real WhatsApp Alert-Number Testing Tab */
-          <div className="flex-1 overflow-y-auto p-5 space-y-4 bg-slate-950/75 min-h-[380px]">
-            <div className="rounded-2xl bg-slate-900 border border-slate-800 p-4 space-y-3.5">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                <div>
-                  <h4 className="text-sm font-semibold text-white">
-                    Conversa Real via WhatsApp (Número de Alertas)
-                  </h4>
-                  <p className="text-xs text-slate-400 mt-0.5">
-                    Envia a 1ª mensagem de prospecção no seu celular pessoal e deixa a IA responder de verdade pelo Worker + Webhook (debounce ~10s).
-                  </p>
-                </div>
+          <div className="flex-1 overflow-y-auto p-5 space-y-4 bg-[#191919] min-h-[380px]">
+            <div className="rounded-lg bg-[#202020] border border-[#2C2C2C] p-4 space-y-3">
+              <div>
+                <h4 className="text-sm font-semibold text-[#EFEFEF]">
+                  Conversa real via WhatsApp
+                </h4>
+                <p className="text-xs text-[#8A8985] mt-0.5">
+                  Dispara a 1ª mensagem para seu número pessoal e deixa a IA responder pelo Worker + Webhook (debounce ~10s).
+                </p>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end">
                 <div className="sm:col-span-7 space-y-1">
-                  <label className="flex items-center gap-1.5 text-[11px] font-medium text-slate-400">
-                    <Phone className="w-3 h-3" /> Número pessoal para o teste
+                  <label className="flex items-center gap-1.5 text-[11px] text-[#9B9A97]">
+                    <Phone className="w-3 h-3" /> Número pessoal para teste
                   </label>
                   <input
                     type="text"
                     value={waTargetPhone}
                     onChange={(e) => setWaTargetPhone(e.target.value)}
                     placeholder="5573988323477"
-                    className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm font-mono text-white focus:outline-none focus:border-emerald-500/60"
+                    className="w-full px-3 py-1.5 rounded-md bg-[#191919] border border-[#2F2F2F] text-[13px] font-mono text-[#EFEFEF] focus:outline-none focus:border-[#525252]"
                   />
                 </div>
                 <div className="sm:col-span-5">
@@ -670,83 +662,82 @@ export function BrainTestChatModal({
                     type="button"
                     disabled={isSendingWaTest || !waTargetPhone.trim()}
                     onClick={() => void handleStartWhatsAppTest()}
-                    className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 font-semibold text-xs transition cursor-pointer shadow-lg"
+                    className="w-full inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-md bg-[#EBEBEB] hover:bg-white disabled:opacity-50 text-[#191919] font-medium text-xs transition-colors cursor-pointer"
                   >
                     {isSendingWaTest ? (
                       <>
-                        <Loader2 className="w-4 h-4 animate-spin" />
-                        Disparando no WhatsApp...
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        Disparando...
                       </>
                     ) : (
                       <>
-                        <Send className="w-4 h-4" />
-                        {liveWaLead ? 'Reiniciar Teste no WhatsApp' : 'Iniciar Teste no Meu WhatsApp'}
+                        <Send className="w-3.5 h-3.5" />
+                        {liveWaLead ? 'Reiniciar teste' : 'Iniciar teste'}
                       </>
                     )}
                   </button>
                 </div>
               </div>
 
-              <div className="rounded-xl bg-slate-950/90 border border-slate-800 p-3 space-y-1">
-                <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-                  1ª mensagem que será enviada para +{normalizeDigits(waTargetPhone) || '...'}:
+              <div className="rounded-md bg-[#191919] border border-[#2B2B2B] p-3 space-y-1">
+                <span className="text-[10.5px] text-[#7F7E7A]">
+                  1ª mensagem para +{normalizeDigits(waTargetPhone) || '...'}:
                 </span>
-                <p className="text-xs text-slate-300 leading-relaxed">{openingPreview}</p>
+                <p className="text-xs text-[#DFDFDD] leading-relaxed">{openingPreview}</p>
               </div>
 
               {waError && (
-                <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-200">
+                <div className="rounded-md border border-[#472B29] bg-[#261B1A] px-3 py-2 text-xs text-[#F19A96]">
                   {waError}
                 </div>
               )}
             </div>
 
-            {/* Live Mirror of Real WhatsApp Thread */}
             {liveWaLead ? (
-              <div className="rounded-2xl bg-slate-900 border border-slate-800 overflow-hidden">
-                <div className="px-4 py-3 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2 bg-slate-950/60">
+              <div className="rounded-lg bg-[#202020] border border-[#2C2C2C] overflow-hidden">
+                <div className="px-4 py-2.5 border-b border-[#2B2B2B] flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <span
-                      className={`w-2 h-2 rounded-full ${
-                        liveWaLead.aiActive ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400'
+                      className={`w-1.5 h-1.5 rounded-full ${
+                        liveWaLead.aiActive ? 'bg-[#4DAB9A]' : 'bg-[#DFAB01]'
                       }`}
                     />
-                    <span className="text-xs font-semibold text-white">
-                      Espelho ao vivo ({liveWaLead.messages.length} msg)
+                    <span className="text-xs font-medium text-[#EFEFEF]">
+                      Espelho ao vivo ({liveWaLead.messages.length})
                     </span>
-                    <span className="text-[11px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-300">
-                      {liveWaLead.aiActive ? 'IA Ativa aguardando sua resposta' : 'IA Pausada / Transbordo'}
+                    <span className="text-[11px] px-1.5 py-0.5 rounded bg-[#2A2A2A] text-[#9B9A97]">
+                      {liveWaLead.aiActive ? 'IA ativa' : 'IA pausada'}
                     </span>
                   </div>
 
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-1.5">
                     <button
                       type="button"
                       onClick={() => {
                         onClose();
                         openLeadInChat(liveWaLead.id);
                       }}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] font-medium text-slate-200 cursor-pointer"
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded bg-white/[0.06] hover:bg-white/[0.11] text-[11px] text-[#DFDFDD] cursor-pointer"
                     >
-                      Abrir no Chat <ExternalLink className="w-3 h-3" />
+                      Abrir no chat <ExternalLink className="w-3 h-3" />
                     </button>
                     <button
                       type="button"
                       disabled={isDeletingWaLead}
                       onClick={() => void handleDeleteWaTestLead()}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-[11px] font-medium text-rose-300 border border-rose-500/30 cursor-pointer"
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded bg-[#3B2322] hover:bg-[#492B2A] text-[11px] text-[#F19A96] cursor-pointer"
                     >
                       <Trash2 className="w-3 h-3" />
-                      Limpar Teste
+                      Limpar
                     </button>
                   </div>
                 </div>
 
-                <div className="p-4 space-y-2.5 max-h-64 overflow-y-auto bg-slate-950/50">
+                <div className="p-4 space-y-2.5 max-h-64 overflow-y-auto bg-[#191919]">
                   {liveWaLead.handoffSummary && (
-                    <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-100">
-                      <div className="font-bold text-amber-300 flex items-center gap-1 mb-1">
-                        <Flame className="w-3.5 h-3.5" /> Transbordo acionado pela IA!
+                    <div className="rounded-md border border-[#473924] bg-[#26211B] p-3 text-xs text-[#EFEFEF]">
+                      <div className="font-medium text-[#E9B96E] flex items-center gap-1 mb-1">
+                        <Flame className="w-3.5 h-3.5" /> Transbordo acionado
                       </div>
                       {liveWaLead.handoffSummary}
                     </div>
@@ -760,13 +751,13 @@ export function BrainTestChatModal({
                         className={`flex ${isLead ? 'justify-end' : 'justify-start'}`}
                       >
                         <div
-                          className={`max-w-[85%] rounded-xl px-3 py-2 text-xs border ${
+                          className={`max-w-[85%] rounded-md px-3 py-2 text-xs border ${
                             isLead
-                              ? 'bg-emerald-950/60 border-emerald-500/30 text-emerald-50'
-                              : 'bg-violet-950/50 border-violet-500/30 text-slate-100'
+                              ? 'bg-[#1D2A24] border-[#2B3F35] text-[#E6E6E5]'
+                              : 'bg-[#241E2B] border-[#352C40] text-[#E6E6E5]'
                           }`}
                         >
-                          <div className="flex items-center justify-between gap-2 text-[10px] opacity-75 mb-0.5">
+                          <div className="flex items-center justify-between gap-2 text-[10px] text-[#8A8985] mb-0.5">
                             <span>{isLead ? 'Você (WhatsApp)' : 'IA SDR'}</span>
                             <span className="font-mono">{m.timeLabel}</span>
                           </div>
@@ -779,8 +770,8 @@ export function BrainTestChatModal({
                 </div>
               </div>
             ) : (
-              <div className="rounded-xl border border-dashed border-slate-800 p-6 text-center text-xs text-slate-400">
-                Clique em <strong>Iniciar Teste no Meu WhatsApp</strong> acima. Assim que você responder pelo celular, a conversa aparecerá aqui automaticamente a cada 5s (o Worker responde em ~10s após sua última mensagem por causa do debounce).
+              <div className="rounded-lg border border-dashed border-[#2F2F2F] p-6 text-center text-xs text-[#7F7E7A]">
+                Clique em <strong className="text-[#DFDFDD]">Iniciar teste</strong> acima e responda pelo celular para acompanhar a conversa ao vivo.
               </div>
             )}
           </div>

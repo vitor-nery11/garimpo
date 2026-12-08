@@ -10,13 +10,11 @@ import {
   RefreshCw,
   Save,
   Smartphone,
-  WifiOff,
 } from 'lucide-react';
 import { useGarimpo } from '../context/GarimpoContext';
 import type { ConnectionConfig } from '../types/garimpo';
 
 function QrCodeMock({ seed }: { seed: number }) {
-  // Deterministic crisp SVG QR matrix for pairing UI preview in demo mode
   const size = 21;
   const cells: Array<{ x: number; y: number }> = [];
 
@@ -47,7 +45,7 @@ function QrCodeMock({ seed }: { seed: number }) {
   return (
     <svg
       viewBox={`0 0 ${size + 2} ${size + 2}`}
-      className="w-44 h-44 bg-white rounded-xl p-2 shadow-lg"
+      className="w-40 h-40 bg-white rounded-md p-2"
       role="img"
       aria-label="QR Code para pareamento do WhatsApp"
     >
@@ -59,7 +57,7 @@ function QrCodeMock({ seed }: { seed: number }) {
           width={0.92}
           height={0.92}
           rx={0.12}
-          fill="#0f172a"
+          fill="#191919"
         />
       ))}
     </svg>
@@ -122,56 +120,46 @@ export function ConnectionsPage() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h2 className="text-2xl font-bold tracking-tight text-white">
+      <div className="pb-5 border-b border-[#2B2B2B]">
+        <h2 className="text-[26px] font-semibold tracking-[-0.02em] text-[#EFEFEF] leading-tight">
           Conexões & Alertas
         </h2>
-        <p className="text-sm text-slate-400 mt-1">
-          Gerencie o pareamento do WhatsApp de prospecção, seu número pessoal de avisos e as chaves de API.
+        <p className="text-[13.5px] text-[#9B9A97] mt-1">
+          Pareamento do WhatsApp de prospecção, alertas pessoais e chaves de API.
         </p>
       </div>
 
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-6">
-        {/* Status do WhatsApp + QR Code */}
-        <div className="xl:col-span-5 rounded-2xl bg-slate-900 border border-slate-800 p-5 flex flex-col justify-between gap-5">
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
+        {/* Left: WhatsApp Status */}
+        <div className="xl:col-span-5 rounded-lg bg-[#202020] border border-[#2C2C2C] p-5 flex flex-col justify-between gap-5">
           <div className="space-y-4">
-            <div className="flex items-center justify-between gap-3 pb-3 border-b border-slate-800">
+            <div className="flex items-center justify-between gap-3 pb-3 border-b border-[#2B2B2B]">
               <div className="flex items-center gap-2.5">
-                <div
-                  className={`w-9 h-9 rounded-xl border flex items-center justify-center ${
-                    connectionConfig.whatsappConnected
-                      ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-400'
-                      : 'bg-rose-500/15 border-rose-500/30 text-rose-400'
-                  }`}
-                >
-                  {connectionConfig.whatsappConnected ? (
-                    <Smartphone className="w-5 h-5" />
-                  ) : (
-                    <QrCode className="w-5 h-5" />
-                  )}
-                </div>
+                {connectionConfig.whatsappConnected ? (
+                  <Smartphone className="w-4 h-4 text-[#7CC49A] shrink-0" />
+                ) : (
+                  <QrCode className="w-4 h-4 text-[#F19A96] shrink-0" />
+                )}
                 <div>
-                  <h3 className="text-base font-semibold text-white">
-                    Status do WhatsApp
+                  <h3 className="text-sm font-semibold text-[#EFEFEF]">
+                    Sessão WhatsApp
                   </h3>
-                  <p className="text-xs text-slate-400">
-                    Instância dedicada para disparos e atendimento IA
+                  <p className="text-xs text-[#8A8985]">
+                    Instância dedicada para disparos e IA
                   </p>
                 </div>
               </div>
 
               <span
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold border ${
+                className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-[11px] font-medium ${
                   connectionConfig.whatsappConnected
-                    ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
-                    : 'bg-rose-500/15 text-rose-300 border-rose-500/30'
+                    ? 'bg-[#1F3329] text-[#7CC49A]'
+                    : 'bg-[#3B2322] text-[#F19A96]'
                 }`}
               >
                 <span
-                  className={`w-2 h-2 rounded-full ${
-                    connectionConfig.whatsappConnected
-                      ? 'bg-emerald-400 animate-pulse'
-                      : 'bg-rose-400'
+                  className={`w-1.5 h-1.5 rounded-full ${
+                    connectionConfig.whatsappConnected ? 'bg-[#4DAB9A]' : 'bg-[#E16F64]'
                   }`}
                 />
                 {connectionConfig.whatsappConnected ? 'Conectado' : 'Desconectado'}
@@ -179,58 +167,58 @@ export function ConnectionsPage() {
             </div>
 
             {connectionConfig.whatsappConnected ? (
-              <div className="rounded-xl bg-slate-950/80 border border-slate-800 p-4 space-y-3">
-                <div className="flex items-center gap-2 text-emerald-400 text-sm font-semibold">
-                  <CheckCircle2 className="w-4 h-4" />
+              <div className="rounded-md bg-[#191919] border border-[#2B2B2B] p-4 space-y-3">
+                <div className="flex items-center gap-2 text-[#7CC49A] text-xs font-medium">
+                  <CheckCircle2 className="w-3.5 h-3.5" />
                   Sessão ativa e pronta para disparo
                 </div>
-                <div className="space-y-1.5 text-xs text-slate-300">
-                  <div className="flex justify-between">
-                    <span className="text-slate-500">Número / Instância:</span>
-                    <span className="font-mono text-white">
+                <div className="space-y-2 text-xs text-[#B4B4B2]">
+                  <div className="flex justify-between gap-2">
+                    <span className="text-[#7F7E7A]">Número / instância</span>
+                    <span className="font-mono text-[#EFEFEF]">
                       {connectionConfig.whatsappPhone}
                     </span>
                   </div>
-                  <div className="flex justify-between">
-                    <span className="text-slate-500">Dispositivo:</span>
+                  <div className="flex justify-between gap-2">
+                    <span className="text-[#7F7E7A]">Dispositivo</span>
                     <span>{connectionConfig.whatsappDeviceName}</span>
                   </div>
-                  <div className="flex justify-between">
-                    <span className="text-slate-500">Última sincronização:</span>
-                    <span className="font-mono text-emerald-300">
+                  <div className="flex justify-between gap-2">
+                    <span className="text-[#7F7E7A]">Sincronização</span>
+                    <span className="font-mono text-[#7CC49A]">
                       {connectionConfig.lastSyncAt}
                     </span>
                   </div>
                 </div>
               </div>
             ) : (
-              <div className="rounded-xl bg-slate-950/80 border border-slate-800 p-5 flex flex-col items-center text-center gap-3">
+              <div className="rounded-md bg-[#191919] border border-[#2B2B2B] p-5 flex flex-col items-center text-center gap-3">
                 {qrSrc ? (
                   <img
                     src={qrSrc}
                     alt="QR Code WhatsApp Evolution API"
-                    className="w-44 h-44 bg-white rounded-xl p-2 shadow-lg object-contain"
+                    className="w-40 h-40 bg-white rounded-md p-2 object-contain"
                   />
                 ) : (
                   <QrCodeMock seed={qrSeed} />
                 )}
                 <div className="space-y-1">
-                  <p className="text-xs font-medium text-white">
+                  <p className="text-xs font-medium text-[#EFEFEF]">
                     {qrSrc
-                      ? 'Escaneie este QR Code no WhatsApp → Aparelhos Conectados'
+                      ? 'Escaneie no WhatsApp → Aparelhos Conectados'
                       : backendMode === 'api'
-                        ? 'Clique em "Gerar QR Code" para conectar via Evolution API'
+                        ? 'Clique em "Gerar QR Code" para conectar'
                         : 'Escaneie no WhatsApp → Aparelhos Conectados (Modo Demo)'}
                   </p>
-                  <p className="text-[11px] text-slate-500">
-                    Use o chip exclusivo de prospecção para proteger seu número pessoal.
+                  <p className="text-[11px] text-[#7F7E7A]">
+                    Use um chip dedicado para proteger seu número pessoal.
                   </p>
                 </div>
               </div>
             )}
           </div>
 
-          <div className="flex flex-wrap gap-2.5 pt-2 border-t border-slate-800">
+          <div className="flex flex-wrap gap-2 pt-3 border-t border-[#2B2B2B]">
             {connectionConfig.whatsappConnected ? (
               <>
                 <button
@@ -239,18 +227,18 @@ export function ConnectionsPage() {
                     setQrSeed((s) => s + 1);
                     toggleWhatsappConnection(false);
                   }}
-                  className="flex-1 inline-flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/30 text-xs font-semibold transition cursor-pointer"
+                  className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-md bg-[#3B2322] hover:bg-[#492B2A] text-[#F19A96] text-xs font-medium transition-colors cursor-pointer"
                 >
-                  <LogOut className="w-4 h-4" />
-                  Desconectar / Logout
+                  <LogOut className="w-3.5 h-3.5" />
+                  Desconectar
                 </button>
                 <button
                   type="button"
                   onClick={() => void refreshWhatsappStatus()}
-                  className="flex-1 inline-flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-semibold transition cursor-pointer"
+                  className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-md bg-white/[0.06] hover:bg-white/[0.11] text-[#EFEFEF] text-xs font-medium transition-colors cursor-pointer"
                 >
-                  <RefreshCw className="w-4 h-4" />
-                  Verificar Sessão
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  Verificar sessão
                 </button>
               </>
             ) : (
@@ -264,27 +252,26 @@ export function ConnectionsPage() {
                       setQrSeed((s) => s + 1);
                     }
                   }}
-                  className="flex-1 inline-flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-semibold transition cursor-pointer"
+                  className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-md bg-white/[0.06] hover:bg-white/[0.11] text-[#EFEFEF] text-xs font-medium transition-colors cursor-pointer"
                 >
-                  <RefreshCw className="w-4 h-4" />
+                  <RefreshCw className="w-3.5 h-3.5" />
                   {backendMode === 'api' ? 'Gerar QR Code' : 'Novo QR Code'}
                 </button>
                 {backendMode === 'api' ? (
                   <button
                     type="button"
                     onClick={() => void refreshWhatsappStatus()}
-                    className="flex-1 inline-flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-semibold transition cursor-pointer"
+                    className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-md bg-[#EBEBEB] hover:bg-white text-[#191919] text-xs font-medium transition-colors cursor-pointer"
                   >
-                    Verificar Pareamento
+                    Verificar pareamento
                   </button>
                 ) : (
                   <button
                     type="button"
                     onClick={() => toggleWhatsappConnection(true)}
-                    className="flex-1 inline-flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-semibold transition cursor-pointer"
+                    className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-md bg-[#EBEBEB] hover:bg-white text-[#191919] text-xs font-medium transition-colors cursor-pointer"
                   >
-                    <WifiOff className="w-4 h-4 hidden" />
-                    Simular Pareamento
+                    Simular pareamento
                   </button>
                 )}
               </>
@@ -292,66 +279,59 @@ export function ConnectionsPage() {
           </div>
         </div>
 
-        {/* Right: Telefone de Alerta + Chaves de API */}
+        {/* Right: Alert Phone + API Keys */}
         <form
           onSubmit={handleSave}
-          className="xl:col-span-7 space-y-6 rounded-2xl bg-slate-900 border border-slate-800 p-5"
+          className="xl:col-span-7 space-y-6 rounded-lg bg-[#202020] border border-[#2C2C2C] p-5"
         >
-          {/* Telefone de Alerta (Seu Pessoal) */}
-          <div className="space-y-3 pb-5 border-b border-slate-800">
+          {/* Alert Phone */}
+          <div className="space-y-3 pb-5 border-b border-[#2B2B2B]">
             <div className="flex items-center gap-2.5">
-              <div className="w-9 h-9 rounded-xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center text-amber-400">
-                <BellRing className="w-5 h-5" />
-              </div>
+              <BellRing className="w-4 h-4 text-[#E9B96E] shrink-0" />
               <div>
-                <h3 className="text-base font-semibold text-white">
-                  Telefone de Alerta (Seu Pessoal)
+                <h3 className="text-sm font-semibold text-[#EFEFEF]">
+                  Telefone de alerta pessoal
                 </h3>
-                <p className="text-xs text-slate-400">
-                  Receba um aviso imediato no seu WhatsApp toda vez que um lead ficar quente.
+                <p className="text-xs text-[#8A8985]">
+                  Receba aviso imediato no WhatsApp quando um lead esquentar.
                 </p>
               </div>
             </div>
 
-            <div className="flex flex-col sm:flex-row gap-2.5 pt-1">
+            <div className="flex flex-col sm:flex-row gap-2 pt-1">
               <input
                 type="text"
                 value={form.alertPhone}
                 onChange={(e) => updateForm({ alertPhone: e.target.value })}
                 placeholder="Ex: 5573988323477"
-                className="flex-1 px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm font-mono text-white focus:outline-none focus:border-emerald-500/60"
+                className="flex-1 px-3 py-2 rounded-md bg-[#191919] border border-[#2F2F2F] text-[13px] font-mono text-[#EFEFEF] focus:outline-none focus:border-[#525252]"
               />
               <button
                 type="button"
                 disabled={isTestingAlert}
                 onClick={() => void handleTestAlert()}
-                className="px-4 py-2.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 disabled:opacity-60 text-amber-300 border border-amber-500/30 text-xs font-semibold transition cursor-pointer shrink-0"
+                className="px-3.5 py-2 rounded-md bg-[#392E1E] hover:bg-[#473924] disabled:opacity-50 text-[#E9B96E] text-xs font-medium transition-colors cursor-pointer shrink-0"
               >
-                {isTestingAlert ? 'Enviando teste...' : 'Enviar Alerta de Teste'}
+                {isTestingAlert ? 'Enviando...' : 'Enviar teste'}
               </button>
             </div>
           </div>
 
-          {/* Chaves de API */}
+          {/* API Keys */}
           <div className="space-y-4">
             <div className="flex items-center gap-2.5">
-              <div className="w-9 h-9 rounded-xl bg-sky-500/15 border border-sky-500/30 flex items-center justify-center text-sky-400">
-                <KeyRound className="w-5 h-5" />
-              </div>
+              <KeyRound className="w-4 h-4 text-[#7BB5E8] shrink-0" />
               <div>
-                <h3 className="text-base font-semibold text-white">Chaves de API</h3>
-                <p className="text-xs text-slate-400">
-                  Credenciais para extração de empresas e inteligência de atendimento.
+                <h3 className="text-sm font-semibold text-[#EFEFEF]">Chaves de API</h3>
+                <p className="text-xs text-[#8A8985]">
+                  Provedor de busca de empresas e modelo de atendimento IA.
                 </p>
               </div>
             </div>
 
-            {/* Provedor de Busca (Playwright / Google Places / Serper) */}
             <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
-              <div className="sm:col-span-4 space-y-1.5">
-                <label className="block text-xs font-medium text-slate-300">
-                  Motor de Garimpo
-                </label>
+              <div className="sm:col-span-4 space-y-1">
+                <label className="block text-xs text-[#9B9A97]">Motor de busca</label>
                 <select
                   value={form.searchProvider}
                   onChange={(e) =>
@@ -362,18 +342,18 @@ export function ConnectionsPage() {
                         | 'serper',
                     })
                   }
-                  className="w-full px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white focus:outline-none focus:border-emerald-500/60"
+                  className="w-full px-3 py-2 rounded-md bg-[#191919] border border-[#2F2F2F] text-[13px] text-[#EFEFEF] focus:outline-none focus:border-[#525252]"
                 >
-                  <option value="playwright">Playwright (Maps Grátis)</option>
+                  <option value="playwright">Playwright (Maps grátis)</option>
                   <option value="google_places">Google Places API</option>
                   <option value="serper">Serper.dev (Maps)</option>
                 </select>
               </div>
 
-              <div className="sm:col-span-8 space-y-1.5">
-                <label className="block text-xs font-medium text-slate-300">
+              <div className="sm:col-span-8 space-y-1">
+                <label className="block text-xs text-[#9B9A97]">
                   {form.searchProvider === 'playwright'
-                    ? 'API Key (Dispensada no modo Playwright)'
+                    ? 'API Key (dispensada no Playwright)'
                     : 'API Key (Google Places / Serper)'}
                 </label>
                 <div className="relative">
@@ -384,16 +364,16 @@ export function ConnectionsPage() {
                     onChange={(e) => updateForm({ searchApiKey: e.target.value })}
                     placeholder={
                       form.searchProvider === 'playwright'
-                        ? 'Playwright navega direto no Google Maps sem precisar de chave'
-                        : 'Cole sua chave de busca aqui...'
+                        ? 'Sem necessidade de chave no modo Playwright'
+                        : 'Cole sua chave de busca...'
                     }
-                    className="w-full pl-3.5 pr-10 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm font-mono text-white placeholder:text-slate-500 focus:outline-none focus:border-emerald-500/60 disabled:opacity-60 disabled:cursor-not-allowed"
+                    className="w-full pl-3 pr-9 py-2 rounded-md bg-[#191919] border border-[#2F2F2F] text-[13px] font-mono text-[#EFEFEF] placeholder:text-[#6F6E69] focus:outline-none focus:border-[#525252] disabled:opacity-50 disabled:cursor-not-allowed"
                   />
                   <button
                     type="button"
                     disabled={form.searchProvider === 'playwright'}
                     onClick={() => setShowSearchKey((v) => !v)}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-300 cursor-pointer disabled:opacity-40"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#7F7E7A] hover:text-[#EFEFEF] cursor-pointer disabled:opacity-40"
                     aria-label="Alternar visibilidade da chave de busca"
                   >
                     {showSearchKey ? (
@@ -406,12 +386,9 @@ export function ConnectionsPage() {
               </div>
             </div>
 
-            {/* Provedor de IA (OpenAI / Gemini) */}
             <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
-              <div className="sm:col-span-4 space-y-1.5">
-                <label className="block text-xs font-medium text-slate-300">
-                  Modelo de IA
-                </label>
+              <div className="sm:col-span-4 space-y-1">
+                <label className="block text-xs text-[#9B9A97]">Modelo de IA</label>
                 <select
                   value={form.aiProvider}
                   onChange={(e) =>
@@ -419,15 +396,15 @@ export function ConnectionsPage() {
                       aiProvider: e.target.value as 'openai' | 'gemini',
                     })
                   }
-                  className="w-full px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white focus:outline-none focus:border-emerald-500/60"
+                  className="w-full px-3 py-2 rounded-md bg-[#191919] border border-[#2F2F2F] text-[13px] text-[#EFEFEF] focus:outline-none focus:border-[#525252]"
                 >
                   <option value="openai">OpenAI (GPT-4o)</option>
                   <option value="gemini">Google Gemini</option>
                 </select>
               </div>
 
-              <div className="sm:col-span-8 space-y-1.5">
-                <label className="block text-xs font-medium text-slate-300">
+              <div className="sm:col-span-8 space-y-1">
+                <label className="block text-xs text-[#9B9A97]">
                   API Key (OpenAI / Gemini)
                 </label>
                 <div className="relative">
@@ -435,13 +412,13 @@ export function ConnectionsPage() {
                     type={showAiKey ? 'text' : 'password'}
                     value={form.aiApiKey}
                     onChange={(e) => updateForm({ aiApiKey: e.target.value })}
-                    placeholder="Cole sua chave de IA aqui..."
-                    className="w-full pl-3.5 pr-10 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm font-mono text-white focus:outline-none focus:border-emerald-500/60"
+                    placeholder="Cole sua chave de IA..."
+                    className="w-full pl-3 pr-9 py-2 rounded-md bg-[#191919] border border-[#2F2F2F] text-[13px] font-mono text-[#EFEFEF] placeholder:text-[#6F6E69] focus:outline-none focus:border-[#525252]"
                   />
                   <button
                     type="button"
                     onClick={() => setShowAiKey((v) => !v)}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-300 cursor-pointer"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#7F7E7A] hover:text-[#EFEFEF] cursor-pointer"
                     aria-label="Alternar visibilidade da chave de IA"
                   >
                     {showAiKey ? (
@@ -458,10 +435,10 @@ export function ConnectionsPage() {
           <div className="pt-2 flex justify-end">
             <button
               type="submit"
-              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-sm transition cursor-pointer shadow-lg"
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-md bg-[#EBEBEB] hover:bg-white text-[#191919] font-medium text-xs transition-colors cursor-pointer"
             >
-              <Save className="w-4 h-4" />
-              Salvar Conexões & Chaves
+              <Save className="w-3.5 h-3.5" />
+              Salvar conexões
             </button>
           </div>
         </form>

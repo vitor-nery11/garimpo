@@ -1,18 +1,19 @@
 import {
+  AlertTriangle,
   ArrowRight,
   Clock,
   Flame,
   MessageCircle,
   Pause,
   Play,
+  Plus,
   Radar,
   Send,
-  Sparkles,
+  ShieldCheck,
   TrendingUp,
-  AlertTriangle,
 } from 'lucide-react';
-import { formatCountdown } from '../components/Layout';
 import { DiagnosticBadge } from '../components/DiagnosticBadge';
+import { formatCountdown } from '../components/Layout';
 import { useGarimpo } from '../context/GarimpoContext';
 
 export function DashboardPage() {
@@ -36,31 +37,33 @@ export function DashboardPage() {
 
   const statusIndicator = !connectionConfig.whatsappConnected
     ? {
-        label: 'WhatsApp desconectado — pareie em Conexões',
-        tone: 'text-rose-300 bg-rose-500/10 border-rose-500/30',
-        dot: 'bg-rose-400',
+        label: 'WhatsApp desconectado',
+        badge: 'bg-[#3B2322] text-[#F19A96]',
+        dot: 'bg-[#E16F64]',
       }
     : !workerRunning
       ? {
-          label: 'Disparos pausados manualmente',
-          tone: 'text-amber-300 bg-amber-500/10 border-amber-500/30',
-          dot: 'bg-amber-400',
+          label: 'Pausado manualmente',
+          badge: 'bg-[#392E1E] text-[#E9B96E]',
+          dot: 'bg-[#DFAB01]',
         }
       : !isWithinBusinessHours
         ? {
-            label: `Fora do horário comercial (${brainConfig.allowedStartTime} às ${brainConfig.allowedEndTime})`,
-            tone: 'text-amber-300 bg-amber-500/10 border-amber-500/30',
-            dot: 'bg-amber-400',
+            label: `Fora da janela (${brainConfig.allowedStartTime}–${brainConfig.allowedEndTime})`,
+            badge: 'bg-[#392E1E] text-[#E9B96E]',
+            dot: 'bg-[#DFAB01]',
           }
         : {
             label: `Próximo disparo em ${formatCountdown(nextDispatchSeconds)}`,
-            tone: 'text-emerald-300 bg-emerald-500/10 border-emerald-500/30',
-            dot: 'bg-emerald-400 animate-pulse',
+            badge: 'bg-[#1F3329] text-[#7CC49A]',
+            dot: 'bg-[#4DAB9A]',
           };
 
   const dailyCapacityPct = Math.min(
     100,
-    Math.round((dailyStats.messagesSentToday / Math.max(1, brainConfig.maxDailyMessages)) * 100)
+    Math.round(
+      (dailyStats.messagesSentToday / Math.max(1, brainConfig.maxDailyMessages)) * 100
+    )
   );
 
   const stageCounts = {
@@ -72,136 +75,148 @@ export function DashboardPage() {
   };
 
   return (
-    <div className="space-y-6">
-      {/* Page Header + Master Worker Control */}
-      <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4">
+    <div className="space-y-8">
+      {/* Page Header */}
+      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 pb-6 border-b border-[#2B2B2B]">
         <div>
-          <h2 className="text-2xl font-bold tracking-tight text-white">
-            Visão Geral & Status do Robô
+          <h2 className="text-[26px] font-semibold tracking-[-0.02em] text-[#EFEFEF] leading-tight">
+            Visão Geral
           </h2>
-          <p className="text-sm text-slate-400 mt-1">
-            Acompanhe o ritmo da prospecção, o limite anti-ban e os clientes quentes prontos para fechamento.
+          <p className="text-[13.5px] text-[#9B9A97] mt-1">
+            Ritmo da prospecção, cota anti-ban e leads prontos para fechamento.
           </p>
         </div>
 
-        {/* Controle Mestre do Worker */}
-        <div className="rounded-2xl bg-slate-900 border border-slate-800 p-3.5 sm:px-5 flex flex-col sm:flex-row sm:items-center gap-3.5 shadow-lg">
-          <div className="flex items-center gap-3">
-            <div
-              className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border text-xs font-mono font-medium ${statusIndicator.tone}`}
-            >
-              <span className={`w-2 h-2 rounded-full shrink-0 ${statusIndicator.dot}`} />
-              <span>{statusIndicator.label}</span>
-            </div>
-          </div>
+        {/* Minimal Worker Control Bar */}
+        <div className="flex flex-wrap items-center gap-2.5">
+          <span
+            className={`inline-flex items-center gap-2 px-2.5 py-1.5 rounded-md text-xs font-mono ${statusIndicator.badge}`}
+          >
+            <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${statusIndicator.dot}`} />
+            {statusIndicator.label}
+          </span>
 
-          <div className="flex items-center gap-3 sm:border-l sm:border-slate-800 sm:pl-4">
-            <div className="text-right hidden sm:block">
-              <div className="text-[11px] uppercase tracking-wider text-slate-500 font-semibold">
-                Cota Diária
-              </div>
-              <div className="text-xs font-mono text-slate-200">
-                {dailyStats.messagesSentToday}/{brainConfig.maxDailyMessages} ({dailyCapacityPct}%)
-              </div>
-            </div>
+          <span className="px-2.5 py-1.5 rounded-md bg-[#202020] border border-[#2F2F2F] text-xs font-mono text-[#9B9A97]">
+            Cota {dailyStats.messagesSentToday}/{brainConfig.maxDailyMessages} ({dailyCapacityPct}%)
+          </span>
 
-            <button
-              type="button"
-              onClick={toggleWorker}
-              className={`inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl font-semibold text-sm transition cursor-pointer shadow-sm ${
-                workerRunning
-                  ? 'bg-amber-500 hover:bg-amber-400 text-slate-950'
-                  : 'bg-emerald-500 hover:bg-emerald-400 text-slate-950'
-              }`}
-            >
-              {workerRunning ? (
-                <>
-                  <Pause className="w-4 h-4 fill-current" />
-                  Pausar Worker
-                </>
-              ) : (
-                <>
-                  <Play className="w-4 h-4 fill-current" />
-                  Iniciar Worker
-                </>
-              )}
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={toggleWorker}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer ${
+              workerRunning
+                ? 'bg-[#2A2A2A] hover:bg-[#343434] text-[#EFEFEF] border border-[#3A3A3A]'
+                : 'bg-[#EBEBEB] hover:bg-white text-[#191919]'
+            }`}
+          >
+            {workerRunning ? (
+              <>
+                <Pause className="w-3.5 h-3.5" />
+                Pausar Worker
+              </>
+            ) : (
+              <>
+                <Play className="w-3.5 h-3.5" />
+                Iniciar Worker
+              </>
+            )}
+          </button>
         </div>
       </div>
 
-      {/* Warning banner if WhatsApp disconnected */}
+      {/* Warning Callout if WhatsApp Disconnected */}
       {!connectionConfig.whatsappConnected && (
-        <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-center gap-3 text-rose-200 text-sm">
-            <AlertTriangle className="w-5 h-5 text-rose-400 shrink-0" />
+        <div className="rounded-lg border border-[#472B29] bg-[#261B1A] px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 text-[13px] text-[#F19A96]">
+            <AlertTriangle className="w-4 h-4 shrink-0" />
             <span>
-              Sua instância de WhatsApp está desconectada. Os disparos automáticos estão retidos até o pareamento.
+              WhatsApp desconectado. Os disparos automáticos permanecem pausados até o pareamento.
             </span>
           </div>
           <button
             type="button"
             onClick={() => setActiveTab('conexoes')}
-            className="text-xs font-semibold px-3 py-1.5 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 text-rose-200 border border-rose-500/30 shrink-0 cursor-pointer"
+            className="text-xs font-medium px-2.5 py-1.5 rounded-md bg-white/[0.08] hover:bg-white/[0.14] text-[#EFEFEF] transition-colors shrink-0 cursor-pointer"
           >
-            Ir para Conexões
+            Conectar WhatsApp
           </button>
         </div>
       )}
 
-      {/* Fila de Urgência (Topo) */}
-      <section className="rounded-2xl bg-gradient-to-br from-amber-500/10 via-slate-900 to-slate-900 border border-amber-500/30 p-5 shadow-xl">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
-          <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-amber-500/20 border border-amber-500/30 flex items-center justify-center text-amber-400">
-              <Flame className="w-5 h-5" />
-            </div>
-            <div>
-              <h3 className="text-base font-semibold text-white flex items-center gap-2">
-                Fila de Urgência — Leads Quentes
-                <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-amber-500 text-slate-950">
-                  {hotLeads.length}
-                </span>
-              </h3>
-              <p className="text-xs text-slate-400">
-                Empresas que pediram orçamento ou demonstraram interesse. A IA pausou e aguarda você.
-              </p>
-            </div>
+      {/* KPI Strip */}
+      <section className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+        <MetricCard
+          title="Leads extraídos hoje"
+          value={String(dailyStats.leadsExtractedToday)}
+          subtitle="Garimpados no Google Maps"
+          icon={Radar}
+        />
+        <MetricCard
+          title="Mensagens enviadas"
+          value={String(dailyStats.messagesSentToday)}
+          subtitle={`Limite diário de ${brainConfig.maxDailyMessages} disparos`}
+          icon={Send}
+        />
+        <MetricCard
+          title="Taxa de resposta"
+          value={`${responseRate}%`}
+          subtitle={`${dailyStats.repliesReceivedToday} respostas recebidas hoje`}
+          icon={TrendingUp}
+        />
+        <MetricCard
+          title="Aguardando transbordo"
+          value={String(hotLeads.length)}
+          subtitle="Leads quentes com IA pausada"
+          icon={Flame}
+          highlight={hotLeads.length > 0}
+        />
+      </section>
+
+      {/* Urgency Callout Section */}
+      <section className="space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <h3 className="text-[15px] font-semibold text-[#EFEFEF]">
+              Fila de urgência
+            </h3>
+            <span className="px-1.5 py-0.5 rounded text-[11px] font-medium bg-[#3D281D] text-[#F2A36B] leading-none">
+              {hotLeads.length}
+            </span>
           </div>
 
           <button
             type="button"
             onClick={() => setActiveTab('chat')}
-            className="inline-flex items-center gap-1.5 text-xs font-medium text-amber-300 hover:text-amber-200 cursor-pointer self-start sm:self-auto"
+            className="inline-flex items-center gap-1 text-xs text-[#9B9A97] hover:text-[#EFEFEF] transition-colors cursor-pointer"
           >
-            Abrir Central de Chat <ArrowRight className="w-3.5 h-3.5" />
+            Ver todas as conversas <ArrowRight className="w-3.5 h-3.5" />
           </button>
         </div>
 
         {hotLeads.length === 0 ? (
-          <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-6 text-center text-sm text-slate-400">
-            Nenhum lead aguardando transbordo no momento. A IA continua conduzindo as conversas ativas.
+          <div className="rounded-lg border border-[#2B2B2B] bg-[#202020] px-5 py-8 text-center text-[13px] text-[#7F7E7A]">
+            Nenhum lead aguardando transbordo agora. A IA continua conduzindo as conversas ativas.
           </div>
         ) : (
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-3.5">
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
             {hotLeads.slice(0, 3).map((lead) => {
               const lastMsg = lead.messages[lead.messages.length - 1];
               return (
                 <div
                   key={lead.id}
-                  className="rounded-xl bg-slate-950/85 border border-slate-800 hover:border-amber-500/40 p-4 flex flex-col justify-between gap-3 transition"
+                  className="rounded-lg bg-[#202020] border border-[#2F2F2F] hover:border-[#3E3E3E] p-4 flex flex-col justify-between gap-3 transition-colors"
                 >
-                  <div className="space-y-2">
+                  <div className="space-y-2.5">
                     <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <h4 className="font-semibold text-sm text-white leading-snug">
+                      <div className="min-w-0">
+                        <h4 className="font-medium text-sm text-[#EFEFEF] leading-snug truncate">
                           {lead.companyName}
                         </h4>
-                        <p className="text-xs text-slate-400">
-                          {lead.niche} • {lead.city}
+                        <p className="text-xs text-[#8A8985] truncate mt-0.5">
+                          {lead.niche} · {lead.city}
                         </p>
                       </div>
-                      <span className="inline-flex items-center gap-1 text-[11px] font-mono text-amber-300 bg-amber-500/10 px-2 py-0.5 rounded-md border border-amber-500/20 shrink-0">
+                      <span className="inline-flex items-center gap-1 text-[11px] font-mono text-[#E9B96E] bg-[#392E1E] px-1.5 py-0.5 rounded shrink-0">
                         <Clock className="w-3 h-3" />
                         {lead.lastMessageMinutesAgo === 0
                           ? 'Agora'
@@ -211,7 +226,7 @@ export function DashboardPage() {
 
                     <DiagnosticBadge diagnostic={lead.diagnostic} compact />
 
-                    <p className="text-xs text-slate-300 bg-slate-900/90 border border-slate-800/80 rounded-lg p-2.5 line-clamp-2">
+                    <p className="text-xs text-[#B4B4B2] bg-[#191919] border border-[#2B2B2B] rounded-md p-2.5 line-clamp-2 leading-relaxed">
                       {lead.handoffSummary || lastMsg?.text || 'Lead solicitou contato.'}
                     </p>
                   </div>
@@ -219,10 +234,10 @@ export function DashboardPage() {
                   <button
                     type="button"
                     onClick={() => openLeadInChat(lead.id)}
-                    className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold text-xs transition cursor-pointer"
+                    className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-md bg-[#EBEBEB] hover:bg-white text-[#191919] font-medium text-xs transition-colors cursor-pointer"
                   >
                     <MessageCircle className="w-3.5 h-3.5" />
-                    Assumir Conversa
+                    Assumir conversa
                   </button>
                 </div>
               );
@@ -231,94 +246,62 @@ export function DashboardPage() {
         )}
       </section>
 
-      {/* Cards de Métricas do Dia */}
-      <section className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-        <MetricCard
-          title="Leads Extraídos Hoje"
-          value={String(dailyStats.leadsExtractedToday)}
-          subtitle="Empresas garimpadas no Maps"
-          icon={Radar}
-          accent="sky"
-        />
-        <MetricCard
-          title="Mensagens Enviadas"
-          value={String(dailyStats.messagesSentToday)}
-          subtitle={`Limite diário: ${brainConfig.maxDailyMessages} disparos`}
-          icon={Send}
-          accent="emerald"
-        />
-        <MetricCard
-          title="Taxa de Resposta"
-          value={`${responseRate}%`}
-          subtitle={`${dailyStats.repliesReceivedToday} respostas recebidas hoje`}
-          icon={TrendingUp}
-          accent="violet"
-        />
-        <MetricCard
-          title="Leads Quentes (Aguardando)"
-          value={String(hotLeads.length)}
-          subtitle="Prontos para transbordo humano"
-          icon={Flame}
-          accent="amber"
-        />
-      </section>
-
-      {/* Pipeline & Cadence Overview */}
+      {/* Funnel Summary + Anti-Ban Block */}
       <section className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-        <div className="lg:col-span-2 rounded-2xl bg-slate-900 border border-slate-800 p-5">
-          <div className="flex items-center justify-between mb-4">
+        <div className="lg:col-span-2 rounded-lg bg-[#202020] border border-[#2C2C2C] p-5 space-y-4">
+          <div className="flex items-center justify-between gap-2">
             <div>
-              <h3 className="text-sm font-semibold text-white">Resumo do Funil Comercial</h3>
-              <p className="text-xs text-slate-400">
-                Distribuição atual dos {leads.length} leads no pipeline
+              <h3 className="text-sm font-semibold text-[#EFEFEF]">Resumo do funil</h3>
+              <p className="text-xs text-[#8A8985] mt-0.5">
+                {leads.length} lead(s) distribuídos nas etapas comerciais
               </p>
             </div>
             <button
               type="button"
               onClick={() => setActiveTab('kanban')}
-              className="text-xs font-medium text-emerald-400 hover:text-emerald-300 inline-flex items-center gap-1 cursor-pointer"
+              className="text-xs text-[#9B9A97] hover:text-[#EFEFEF] inline-flex items-center gap-1 transition-colors cursor-pointer"
             >
               Abrir Kanban <ArrowRight className="w-3.5 h-3.5" />
             </button>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
-            <StageMiniStat label="Na Fila" count={stageCounts.na_fila} color="slate" />
-            <StageMiniStat label="Abordado" count={stageCounts.abordado} color="sky" />
-            <StageMiniStat label="Em Conversa (IA)" count={stageCounts.em_conversa_ia} color="violet" />
-            <StageMiniStat label="Assumir Agora" count={stageCounts.assumir_conversa} color="amber" />
-            <StageMiniStat label="Proposta / Fechado" count={stageCounts.proposta_fechado} color="emerald" />
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+            <StageMiniStat label="Na fila" count={stageCounts.na_fila} dot="bg-[#8A8985]" />
+            <StageMiniStat label="Abordado" count={stageCounts.abordado} dot="bg-[#7BB5E8]" />
+            <StageMiniStat label="Conversa IA" count={stageCounts.em_conversa_ia} dot="bg-[#C09EEB]" />
+            <StageMiniStat label="Assumir" count={stageCounts.assumir_conversa} dot="bg-[#F2A36B]" />
+            <StageMiniStat label="Fechado" count={stageCounts.proposta_fechado} dot="bg-[#7CC49A]" />
           </div>
         </div>
 
-        <div className="rounded-2xl bg-slate-900 border border-slate-800 p-5 flex flex-col justify-between gap-4">
-          <div className="space-y-2">
-            <div className="flex items-center gap-2 text-emerald-400 text-xs font-semibold uppercase tracking-wider">
-              <Sparkles className="w-4 h-4" />
-              Motor Anti-Ban Ativo
+        <div className="rounded-lg bg-[#202020] border border-[#2C2C2C] p-5 flex flex-col justify-between gap-4">
+          <div className="space-y-2.5">
+            <div className="flex items-center gap-2 text-xs font-medium text-[#7CC49A]">
+              <ShieldCheck className="w-4 h-4" />
+              Motor anti-ban ativo
             </div>
-            <p className="text-sm text-slate-200 font-medium">
+            <p className="text-[13px] text-[#DFDFDD] leading-relaxed">
               {workerActuallySending
-                ? 'Alternando automaticamente entre 3 variações de abordagem.'
-                : 'Fila aguardando liberação de horário ou retomada do worker.'}
+                ? `Alternando automaticamente entre ${brainConfig.templates.length} variações de abertura.`
+                : 'Fila aguardando janela comercial ou retomada do worker.'}
             </p>
-            <div className="text-xs text-slate-400 space-y-1 pt-1 font-mono">
+            <div className="text-xs text-[#8A8985] space-y-1 font-mono pt-1">
               <div>
-                • Janela: {brainConfig.allowedStartTime} – {brainConfig.allowedEndTime}
+                Janela: {brainConfig.allowedStartTime} – {brainConfig.allowedEndTime}
               </div>
               <div>
-                • Intervalo: {brainConfig.minIntervalSec}s a {brainConfig.maxIntervalSec}s
+                Cadência: {brainConfig.minIntervalSec}s a {brainConfig.maxIntervalSec}s
               </div>
-              <div>• Variações ativas: {brainConfig.templates.length} modelos</div>
             </div>
           </div>
 
           <button
             type="button"
             onClick={() => setActiveTab('prospeccao')}
-            className="w-full py-2.5 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-100 text-xs font-semibold border border-slate-700 transition cursor-pointer"
+            className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-md bg-white/[0.06] hover:bg-white/[0.11] text-[#EFEFEF] text-xs font-medium border border-[#343434] transition-colors cursor-pointer"
           >
-            + Garimpar Novos Clientes
+            <Plus className="w-3.5 h-3.5" />
+            Nova prospecção
           </button>
         </div>
       </section>
@@ -331,30 +314,32 @@ function MetricCard({
   value,
   subtitle,
   icon: Icon,
-  accent,
+  highlight = false,
 }: {
   title: string;
   value: string;
   subtitle: string;
   icon: typeof Radar;
-  accent: 'sky' | 'emerald' | 'violet' | 'amber';
+  highlight?: boolean;
 }) {
-  const accentStyles = {
-    sky: 'bg-sky-500/12 text-sky-400 border-sky-500/25',
-    emerald: 'bg-emerald-500/12 text-emerald-400 border-emerald-500/25',
-    violet: 'bg-violet-500/12 text-violet-400 border-violet-500/25',
-    amber: 'bg-amber-500/12 text-amber-400 border-amber-500/25',
-  }[accent];
-
   return (
-    <div className="rounded-2xl bg-slate-900 border border-slate-800 p-5 flex items-start justify-between gap-4">
-      <div>
-        <p className="text-xs font-medium text-slate-400">{title}</p>
-        <p className="text-3xl font-bold text-white tracking-tight mt-2">{value}</p>
-        <p className="text-xs text-slate-500 mt-1.5">{subtitle}</p>
+    <div className="rounded-lg bg-[#202020] border border-[#2C2C2C] p-4 flex flex-col justify-between gap-3">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-xs text-[#9B9A97] font-medium">{title}</span>
+        <Icon
+          className={`w-4 h-4 shrink-0 ${highlight ? 'text-[#F2A36B]' : 'text-[#6F6E69]'}`}
+          strokeWidth={1.75}
+        />
       </div>
-      <div className={`w-11 h-11 rounded-xl border flex items-center justify-center shrink-0 ${accentStyles}`}>
-        <Icon className="w-5 h-5" />
+      <div>
+        <div
+          className={`text-[28px] font-semibold tracking-tight leading-none ${
+            highlight ? 'text-[#F2A36B]' : 'text-[#EFEFEF]'
+          }`}
+        >
+          {value}
+        </div>
+        <p className="text-[11.5px] text-[#7F7E7A] mt-2">{subtitle}</p>
       </div>
     </div>
   );
@@ -363,25 +348,19 @@ function MetricCard({
 function StageMiniStat({
   label,
   count,
-  color,
+  dot,
 }: {
   label: string;
   count: number;
-  color: 'slate' | 'sky' | 'violet' | 'amber' | 'emerald';
+  dot: string;
 }) {
-  const barColor = {
-    slate: 'bg-slate-500',
-    sky: 'bg-sky-400',
-    violet: 'bg-violet-400',
-    amber: 'bg-amber-400',
-    emerald: 'bg-emerald-400',
-  }[color];
-
   return (
-    <div className="rounded-xl bg-slate-950/70 border border-slate-800 p-3">
-      <div className={`w-6 h-1 rounded-full ${barColor} mb-2`} />
-      <div className="text-xl font-bold text-white">{count}</div>
-      <div className="text-[11px] text-slate-400 mt-0.5 leading-tight">{label}</div>
+    <div className="rounded-md bg-[#191919] border border-[#2B2B2B] p-3">
+      <div className="flex items-center gap-1.5 mb-2">
+        <span className={`w-1.5 h-1.5 rounded-full ${dot}`} />
+        <span className="text-[11px] text-[#9B9A97] truncate">{label}</span>
+      </div>
+      <div className="text-xl font-semibold text-[#EFEFEF] leading-none">{count}</div>
     </div>
   );
 }
