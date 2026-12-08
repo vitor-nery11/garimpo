@@ -66,8 +66,8 @@ async def get_or_create_brain_settings(db: AsyncSession) -> BrainSettings:
                 'converterem melhor e filtrar curiosos antes do WhatsApp.\n'
                 '- "Site não converte / ninguém lê / querem algo rápido": Concorde imediatamente ("Concordo 100%, '
                 'site institucional cheio de texto ninguém lê mesmo"). Diferencie em 1 frase: uma página rápida de 1 tela '
-                'une a credibilidade que você citou com respostas diretas e botão pro WhatsApp para o cliente chegar pronto '
-                '— pergunte sem pressão se faz sentido ver um exemplo real.\n'
+                'une a credibilidade que você citou com respostas diretas e botão pro WhatsApp — e ofereça a prévia sem '
+                'compromisso da presença digital da empresa + 5 minutinhos depois para mostrar.\n'
                 '- "Não tenho tempo agora": Tire a pressão ("Faz total sentido, correria de empresa é assim mesmo"). '
                 'Pergunte se prefere deixar para depois ou se faria diferença entregarmos tudo pronto em até 7 dias '
                 'sem tomar o tempo da equipe.\n'
@@ -80,7 +80,7 @@ async def get_or_create_brain_settings(db: AsyncSession) -> BrainSettings:
             handoff_triggers=(
                 'preço, valor, quanto custa, orçamento, proposta, reunião, ligar, '
                 'falar com alguém, como funciona o pagamento, prazo de entrega, '
-                'quero ver um exemplo, manda o modelo, faz sentido sim'
+                'pode fazer, pode montar, pode preparar, faz a prévia, quero ver a prévia, topo sim'
             ),
             templates=DEFAULT_TEMPLATES,
             allowed_start_time='08:30',

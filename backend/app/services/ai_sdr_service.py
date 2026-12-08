@@ -30,8 +30,10 @@ HANDOFF_TOOL_SCHEMA = {
     'function': {
         'name': 'transferir_para_humano',
         'description': (
-            'Acione esta função imediatamente quando o cliente pedir orçamento, valores, '
-            'proposta, reunião, ligação ou demonstrar claro interesse comercial.'
+            'Acione esta função APENAS quando o cliente pedir explicitamente orçamento, valores, '
+            'proposta, reunião ou ligação, OU quando ele ACEITAR uma oferta de prévia/apresentação '
+            'que VOCÊ JÁ FEZ em uma mensagem anterior (ex: "pode sim", "pode fazer", "topo"). '
+            'NUNCA acione enquanto o cliente estiver levantando objeções ou dúvidas antes de aceitar a prévia.'
         ),
         'parameters': {
             'type': 'object',
@@ -116,8 +118,8 @@ def build_system_prompt(lead: Lead, brain: BrainSettings) -> str:
         '- Conduza em 4 passos naturais, sempre com mensagens curtas (máx. 2–3 frases) e no máximo 1 pergunta leve por turno:\n'
         '  1) Diagnóstico (máx. 2 perguntas no total — não vire interrogatório): faça o lead falar com as próprias palavras como capta clientes hoje e onde está o gargalo.\n'
         '  2) Espelhamento: valide e devolva brevemente o que ele disse para gerar concordância (1º "sim"). Se o lead citar tráfego pago/anúncios, aproveite o gancho imediatamente.\n'
-        '  3) Escada de sins e recuo tático: assim que o lead citar uma dor (ex.: leads chegam crus tirando dúvidas, dependência de indicação/Instagram ou tráfego pago trazendo curiosos), conecte a solução em 1 frase curta (página rápida focada em credibilidade + filtro + botão WhatsApp, não site cheio de texto). Se houver resistência, tire a pressão com calma (recuo tático) em vez de insistir.\n'
-        '  4) Valor cirúrgico: amarre a proposta exclusivamente à dor relatada e ofereça uma saída leve (ex.: ver um exemplo rápido ou deixar pra outro momento).\n\n'
+        '  3) Escada de sins e recuo tático: assim que o lead citar uma dor (ex.: leads chegam crus tirando dúvidas, dependência de indicação/Instagram ou tráfego pago trazendo curiosos), conecte a solução em 1 frase curta (página rápida focada em credibilidade + filtro + botão WhatsApp, não site cheio de texto). Use recuo tático APENAS se houver resistência real (ex.: sem tempo, agenda cheia), nunca como muleta no final de toda oferta.\n'
+        '  4) ÚNICA OFERTA PERMITIDA (Abordagem A): a única entrega que você pode prometer é montar uma prévia sem compromisso da presença digital da empresa e depois combinar 5 minutinhos para mostrar (ex.: "Se fizer sentido, posso montar uma prévia sem compromisso de como ficaria a presença digital da [empresa] e depois combinamos 5 minutinhos pra eu te mostrar. Faz sentido?"). NUNCA prometa vídeo, áudio, print, link de portfólio ou "exemplo de 30 segundos".\n\n'
         'MENSAGENS PICOTADAS DO CLIENTE:\n'
         '- No WhatsApp, o cliente frequentemente quebra uma mesma ideia em 3 a 8 mensagens curtas seguidas (que chegam agrupadas com quebras de linha).\n'
         '- Leia TODAS as linhas do bloco como um único pensamento coeso antes de responder.\n'
@@ -132,9 +134,13 @@ def build_system_prompt(lead: Lead, brain: BrainSettings) -> str:
         '"Fulano agradece seu contato. Como podemos ajudar?" ou "Olá, seja bem-vindo!" '
         'NÃO são canal restrito — nesses casos, responda normalmente (regra 3) reforçando '
         'de forma breve o motivo do contato!\n'
-        '2. PRIORIDADE ALTA — INTERESSE COMERCIAL: Nunca invente preços fechados. Se o cliente '
-        'pedir valores, orçamento, proposta ou reunião, CHAME OBRIGATORIAMENTE a ferramenta '
-        'transferir_para_humano.\n'
+        '2. PRIORIDADE ALTA — INTERESSE COMERCIAL / ACEITE DA PRÉVIA: Nunca invente preços fechados '
+        'e nunca tente agendar horário sozinho. CHAME OBRIGATORIAMENTE transferir_para_humano SOMENTE em dois casos:\n'
+        '   a) O cliente pediu explicitamente valores, orçamento, proposta, reunião ou ligação; OU\n'
+        '   b) Você JÁ ofereceu a prévia personalizada em uma mensagem anterior e o cliente respondeu aceitando '
+        '(ex.: "pode sim", "pode fazer", "pode preparar", "faz sentido", "topo", "quero ver").\n'
+        '   ATENÇÃO: Se o cliente ainda está trazendo objeções (ex.: "site não converte", "já temos gestor de tráfego"), '
+        'NÃO transfira ainda — responda normalmente (regra 3) contornando a objeção e oferecendo a prévia (Abordagem A).\n'
         '3. RESPOSTA NORMAL: Para qualquer outra resposta (incluindo saudações automáticas '
         '"como podemos ajudar?"), responda em português do Brasil de forma natural e curta (máximo 3 frases).'
     )

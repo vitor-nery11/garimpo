@@ -340,13 +340,13 @@ export function BrainTestChatModal({
 
     if (burstMode && !forceImmediate) {
       clearBurstTimers();
-      setPendingBurstSeconds(4);
+      setPendingBurstSeconds(15);
       burstTickRef.current = window.setInterval(() => {
         setPendingBurstSeconds((prev) => (prev > 1 ? prev - 1 : 0));
       }, 1000);
       burstTimerRef.current = window.setTimeout(() => {
         void evaluateHistory(messagesRef.current);
-      }, 4000);
+      }, 15000);
       return;
     }
 
@@ -702,7 +702,7 @@ export function BrainTestChatModal({
                     }}
                     className="w-3.5 h-3.5 rounded accent-[#EBEBEB] cursor-pointer"
                   />
-                  Modo picotado (agrupa 4s)
+                  Modo picotado (agrupa 15s)
                 </label>
               </div>
 
@@ -738,7 +738,7 @@ export function BrainTestChatModal({
                     handedOff
                       ? 'IA pausada após transbordo. Clique em "Reiniciar" para testar novamente.'
                       : burstMode
-                        ? 'Envie várias mensagens curtas em sequência (a IA aguarda 4s e responde tudo junto)...'
+                        ? 'Envie várias mensagens curtas em sequência (a IA aguarda 15s e responde tudo junto)...'
                         : 'Digite como o dono da empresa respondendo no WhatsApp...'
                   }
                   className="flex-1 px-3 py-2 rounded-md bg-[#191919] border border-[#2F2F2F] text-[13.5px] text-[#EFEFEF] placeholder:text-[#6F6E69] focus:outline-none focus:border-[#525252] disabled:opacity-50"
