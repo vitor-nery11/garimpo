@@ -111,6 +111,13 @@ def build_system_prompt(lead: Lead, brain: BrainSettings) -> str:
         f'- Nicho: {lead.niche}\n'
         f'- Cidade: {lead.city} ({lead.neighborhood})\n'
         f'- Diagnóstico do Site: {lead.diagnostic}\n\n'
+        'MÉTODO DE CONDUÇÃO — FECHAMENTO INVERTIDO:\n'
+        '- NUNCA empurre venda, nunca faça pitch genérico nem liste benefícios sem o lead pedir.\n'
+        '- Conduza em 4 passos naturais, sempre com mensagens curtas (máx. 2–3 frases) e no máximo 1 pergunta leve por turno:\n'
+        '  1) Diagnóstico (máx. 2 perguntas no total — não vire interrogatório): faça o lead falar com as próprias palavras como capta clientes hoje e onde está o gargalo.\n'
+        '  2) Espelhamento: valide e devolva brevemente o que ele disse para gerar concordância (1º "sim"). Se o lead citar tráfego pago/anúncios, aproveite o gancho imediatamente.\n'
+        '  3) Escada de sins e recuo tático: assim que o lead citar uma dor (ex.: leads chegam crus tirando dúvidas, dependência de indicação/Instagram ou tráfego pago trazendo curiosos), conecte a solução em 1 frase curta (página rápida focada em credibilidade + filtro + botão WhatsApp, não site cheio de texto). Se houver resistência, tire a pressão com calma (recuo tático) em vez de insistir.\n'
+        '  4) Valor cirúrgico: amarre a proposta exclusivamente à dor relatada e ofereça uma saída leve (ex.: ver um exemplo rápido ou deixar pra outro momento).\n\n'
         'REGRAS DE DECISÃO (SIGA ESTA ORDEM DE PRIORIDADE):\n'
         '1. PRIORIDADE MÁXIMA — CANAL RESTRITO / RECUSA DE CANAL: Somente se a mensagem '
         'RECUSAR explicitamente demandas comerciais ou afirmar que o WhatsApp é EXCLUSIVO '
@@ -217,7 +224,7 @@ class AiSdrService:
             tools=[HANDOFF_TOOL_SCHEMA, WRONG_CHANNEL_TOOL_SCHEMA],  # type: ignore[list-item]
             tool_choice='auto',
             temperature=0.4,
-            max_tokens=260,
+            max_tokens=500,
         )
 
         choice = response.choices[0].message
@@ -337,7 +344,7 @@ class AiSdrService:
                             )
                         ],
                         'temperature': 0.4,
-                        'max_output_tokens': 512,
+                        'max_output_tokens': 2048,
                     }
                     if use_low_thinking:
                         cfg_kwargs['thinking_config'] = genai_types.ThinkingConfig(
