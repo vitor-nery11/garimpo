@@ -180,6 +180,16 @@ async def process_ready_debounces(
 
                 await redis_service.client.delete(f'garimpo:debounce:retries:{lead_id}')
 
+                # Guard against stale replies: if the lead sent more fragments while the LLM
+                # was generating a response, abort this reply so the next debounce cycle
+                # answers the complete burst in a single coherent message.
+                if decision.action == 'reply' and await redis_service.has_pending_debounce(lead_id):
+                    logger.info(
+                        'Novas mensagens chegaram para %s enquanto a IA gerava resposta; aguardando fim do bloco.',
+                        lead.company_name,
+                    )
+                    continue
+
                 now = datetime.now(timezone.utc)
                 if decision.action == 'handoff':
                     lead.ai_active = False

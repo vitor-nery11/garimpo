@@ -13,7 +13,7 @@ from app.db.session import Base, get_db
 from app.main import create_app
 from app.schemas.prospecting import ProspectingCandidateOut
 from app.schemas.settings import WhatsAppStatusOut
-from app.services.ai_sdr_service import AiSdrService
+from app.services.ai_sdr_service import AiDecision, AiSdrService, merge_conversation_turns
 from app.services.prospecting_service import (
     ProspectingService,
     _extract_neighborhood_from_address,
@@ -23,7 +23,7 @@ from app.services.prospecting_service import (
     normalize_brazil_phone,
     score_and_rank_candidates,
 )
-from app.services.redis_service import RedisService
+from app.services.redis_service import RedisService, compute_adaptive_debounce
 from app.worker.main import process_one_dispatch, process_ready_debounces
 
 
@@ -851,5 +851,106 @@ async def test_prospecting_search_ranks_hottest_leads_first(test_env, monkeypatc
         assert results[-1]['id'] == 'c-closed'
         scores = [r['lead_score'] for r in results]
         assert scores == sorted(scores, reverse=True)
+
+
+def test_adaptive_debounce_and_merge_fragmented_turns():
+    from app.models.lead import Message
+
+    # Complete single message -> base 16s
+    assert compute_adaptive_debounce(
+        'Sim, recebemos bastante gente pelo Google Meu Negócio.', burst_count=1, base_seconds=16
+    ) == 16
+    # Multi-bubble burst -> extended to 22s
+    assert compute_adaptive_debounce(
+        'Um site institucional creio que não converteria tanto quanto o Google.', burst_count=3, base_seconds=16
+    ) == 22
+    # Short / mid-thought fragment -> extended to 24s
+    assert compute_adaptive_debounce(
+        'Sem tempo pra ler', burst_count=6, base_seconds=16
+    ) == 24
+    assert compute_adaptive_debounce(
+        'Mas em relação a conversão...', burst_count=4, base_seconds=16
+    ) == 24
+
+    # 7 fragmented lead messages merge into a single coherent turn
+    msgs = [
+        Message(id='m0', lead_id='l1', sender='ai', text='Olá! Como captam clientes hoje?'),
+        Message(id='m1', lead_id='l1', sender='lead', text='Temos gestor de tráfego'),
+        Message(id='m2', lead_id='l1', sender='lead', text='Recebemos pelo Google Meu Negócio'),
+        Message(id='m3', lead_id='l1', sender='lead', text='Site institucional não converte tanto'),
+        Message(id='m4', lead_id='l1', sender='lead', text='Hoje as pessoas andam sem tempo'),
+        Message(id='m5', lead_id='l1', sender='lead', text='Sem tempo pra ler'),
+        Message(id='m6', lead_id='l1', sender='lead', text='Querem algo rápido'),
+    ]
+    turns = merge_conversation_turns(msgs)
+    assert len(turns) == 2
+    assert turns[0][0] == 'assistant'
+    assert turns[1][0] == 'lead'
+    assert 'Temos gestor de tráfego' in turns[1][1]
+    assert 'Querem algo rápido' in turns[1][1]
+
+
+@pytest.mark.asyncio
+async def test_worker_aborts_stale_reply_when_new_fragment_arrives_mid_generation(test_env):
+    app = test_env['app']
+    session_factory = test_env['session_factory']
+    redis_service: RedisService = test_env['redis_service']
+    evolution_mock = test_env['evolution_mock']
+    transport = ASGITransport(app=app)
+
+    async with AsyncClient(transport=transport, base_url='http://test') as client:
+        r_q = await client.post(
+            '/api/v1/prospecting/queue',
+            json={
+                'candidates': [
+                    {
+                        'company_name': 'Clínica Picotada',
+                        'niche': 'Clínica Odontológica',
+                        'city': 'São Paulo',
+                        'neighborhood': 'Centro',
+                        'phone': '5511977776666',
+                        'diagnostic': 'so_instagram',
+                    }
+                ]
+            },
+        )
+        lead_id = r_q.json()['lead_ids'][0]
+
+        await client.post(
+            '/api/v1/webhooks/evolution',
+            json={
+                'event': 'messages.upsert',
+                'instance': 'test_instance',
+                'data': {
+                    'key': {
+                        'id': 'frag-1',
+                        'fromMe': False,
+                        'remoteJid': '5511977776666@s.whatsapp.net',
+                    },
+                    'message': {'conversation': 'Hoje as pessoas andam sem tempo'},
+                },
+            },
+        )
+        await redis_service.client.set(f'garimpo:debounce:until:{lead_id}', '0')
+
+        class SlowAiWithMidBurstArrival:
+            async def evaluate_conversation(self, **kwargs):
+                # Simulate another fragment arriving in Redis while LLM is still generating
+                await redis_service.push_debounce_message(
+                    lead_id, 'Sem tempo pra ler e querem algo rápido', debounce_seconds=20
+                )
+                return AiDecision(action='reply', reply_text='Resposta obsoleta que deve ser abortada')
+
+        await process_ready_debounces(
+            session_factory=session_factory,
+            redis_service=redis_service,
+            evolution_service=evolution_mock,
+            ai_service=SlowAiWithMidBurstArrival(),  # type: ignore[arg-type]
+        )
+
+        # Must NOT have sent the stale reply, and the new fragment must remain pending!
+        evolution_mock.send_text_message.assert_not_awaited()
+        assert await redis_service.has_pending_debounce(lead_id) is True
+
 
 

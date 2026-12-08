@@ -169,7 +169,11 @@ async def handle_evolution_webhook(
     if lead.ai_active:
         settings = get_settings()
         await redis_service.push_debounce_message(
-            lead.id, text, debounce_seconds=settings.debounce_seconds
+            lead.id,
+            text,
+            debounce_seconds=settings.debounce_seconds,
+            max_wait_seconds=settings.debounce_max_wait_seconds,
+            adaptive=True,
         )
         return {'status': 'buffered_for_ai', 'lead_id': lead.id}
 

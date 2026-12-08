@@ -21,7 +21,8 @@ class Settings(BaseSettings):
     # Database & Cache
     database_url: str = 'postgresql+asyncpg://garimpo:garimpo_secret@localhost:5432/garimpo'
     redis_url: str = 'redis://localhost:6379/0'
-    debounce_seconds: int = 10
+    debounce_seconds: int = 16
+    debounce_max_wait_seconds: int = 60
     lock_ttl_seconds: int = 30
 
     # Evolution API
@@ -38,8 +39,8 @@ class Settings(BaseSettings):
     openai_api_key: str = ''
     openai_model: str = 'gpt-4o-mini'
     gemini_api_key: str = ''
-    gemini_model: str = 'gemini-3.5-flash-lite'
-    gemini_fallback_model: str = 'gemini-3.1-flash-lite'
+    gemini_model: str = 'gemini-3.5-flash'
+    gemini_fallback_model: str = 'gemini-3.6-flash'
 
     # Alerts & Locale
     alert_whatsapp_phone: str = ''

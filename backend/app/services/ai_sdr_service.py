@@ -118,6 +118,11 @@ def build_system_prompt(lead: Lead, brain: BrainSettings) -> str:
         '  2) Espelhamento: valide e devolva brevemente o que ele disse para gerar concordância (1º "sim"). Se o lead citar tráfego pago/anúncios, aproveite o gancho imediatamente.\n'
         '  3) Escada de sins e recuo tático: assim que o lead citar uma dor (ex.: leads chegam crus tirando dúvidas, dependência de indicação/Instagram ou tráfego pago trazendo curiosos), conecte a solução em 1 frase curta (página rápida focada em credibilidade + filtro + botão WhatsApp, não site cheio de texto). Se houver resistência, tire a pressão com calma (recuo tático) em vez de insistir.\n'
         '  4) Valor cirúrgico: amarre a proposta exclusivamente à dor relatada e ofereça uma saída leve (ex.: ver um exemplo rápido ou deixar pra outro momento).\n\n'
+        'MENSAGENS PICOTADAS DO CLIENTE:\n'
+        '- No WhatsApp, o cliente frequentemente quebra uma mesma ideia em 3 a 8 mensagens curtas seguidas (que chegam agrupadas com quebras de linha).\n'
+        '- Leia TODAS as linhas do bloco como um único pensamento coeso antes de responder.\n'
+        '- NUNCA responda linha por linha nem ignore o contexto das primeiras frases (ex.: se citou gestor de tráfego ou Google Meu Negócio no início e objeção de conversão no final, conecte tudo).\n'
+        '- Responda com UMA única mensagem natural, direta e completa (máx. 2–3 frases curtas) que sintetize a objeção ou dor principal do bloco inteiro.\n\n'
         'REGRAS DE DECISÃO (SIGA ESTA ORDEM DE PRIORIDADE):\n'
         '1. PRIORIDADE MÁXIMA — CANAL RESTRITO / RECUSA DE CANAL: Somente se a mensagem '
         'RECUSAR explicitamente demandas comerciais ou afirmar que o WhatsApp é EXCLUSIVO '
@@ -135,33 +140,47 @@ def build_system_prompt(lead: Lead, brain: BrainSettings) -> str:
     )
 
 
+def merge_conversation_turns(
+    history: list[Message], max_turns: int = 15, max_raw_messages: int = 60
+) -> list[tuple[str, str]]:
+    """Merge consecutive fragments from the same speaker so multi-bubble bursts read as one turn."""
+    merged: list[tuple[str, list[str]]] = []
+    for msg in history[-max_raw_messages:]:
+        role = 'lead' if msg.sender == 'lead' else 'assistant'
+        text = (msg.text or '').strip()
+        if not text:
+            continue
+        if merged and merged[-1][0] == role:
+            merged[-1][1].append(text)
+        else:
+            merged.append((role, [text]))
+
+    merged = merged[-max_turns:]
+    return [(role, '\n'.join(parts)) for role, parts in merged]
+
+
 def _build_gemini_contents(history: list[Message]) -> list[genai_types.Content]:
     """Build strictly alternating user/model turns for Gemini multiturn chat."""
-    merged: list[tuple[str, list[str]]] = []
-    for msg in history[-15:]:
-        role = 'user' if msg.sender == 'lead' else 'model'
-        if merged and merged[-1][0] == role:
-            merged[-1][1].append(msg.text)
-        else:
-            merged.append((role, [msg.text]))
+    turns = merge_conversation_turns(history)
+    contents_pairs: list[tuple[str, str]] = [
+        ('user' if role == 'lead' else 'model', text) for role, text in turns
+    ]
 
-    if merged and merged[0][0] == 'model':
-        merged.insert(
+    if contents_pairs and contents_pairs[0][0] == 'model':
+        contents_pairs.insert(
             0,
             (
                 'user',
-                [
-                    '[Início da conversa: você enviou a primeira mensagem de prospecção abaixo para este lead.]'
-                ],
+                '[Início da conversa: você enviou a primeira mensagem de prospecção abaixo para este lead.]',
             ),
         )
 
     return [
         genai_types.Content(
             role=role,
-            parts=[genai_types.Part.from_text(text='\n'.join(parts))],
+            parts=[genai_types.Part.from_text(text=text)],
         )
-        for role, parts in merged
+        for role, text in contents_pairs
     ]
 
 
@@ -214,9 +233,10 @@ class AiSdrService:
     ) -> AiDecision:
         client = AsyncOpenAI(api_key=api_key)
         messages: list[dict[str, str]] = [{'role': 'system', 'content': system_prompt}]
-        for msg in history[-15:]:
-            role = 'user' if msg.sender == 'lead' else 'assistant'
-            messages.append({'role': role, 'content': msg.text})
+        for role, text in merge_conversation_turns(history):
+            messages.append(
+                {'role': 'user' if role == 'lead' else 'assistant', 'content': text}
+            )
 
         response = await client.chat.completions.create(
             model=model,
@@ -321,7 +341,16 @@ class AiSdrService:
 
         contents = _build_gemini_contents(history)
         candidate_models: list[str] = []
-        for m in (model, fallback_model, 'gemini-3.8-flash'):
+        for m in (
+            model,
+            fallback_model,
+            'gemini-3.5-flash',
+            'gemini-3.6-flash',
+            'gemini-3.7-flash',
+            'gemini-3.8-flash',
+            'gemini-3.5-flash-lite',
+            'gemini-3.1-flash-lite',
+        ):
             if m and m not in candidate_models:
                 candidate_models.append(m)
 
@@ -392,7 +421,7 @@ class AiSdrService:
                             candidate,
                             exc,
                         )
-                        await asyncio.sleep(0.8)
+                        await asyncio.sleep(0.4)
                         continue
                     if is_transient or is_not_found:
                         logger.warning(
@@ -455,8 +484,9 @@ class AiSdrService:
         history: list[Message],
         brain: BrainSettings,
     ) -> AiDecision:
+        turns = merge_conversation_turns(history)
         last_lead_text = next(
-            (m.text.lower() for m in reversed(history) if m.sender == 'lead'), ''
+            (text.lower() for role, text in reversed(turns) if role == 'lead'), ''
         )
         if any(phrase in last_lead_text for phrase in WRONG_CHANNEL_HEURISTIC_PHRASES):
             return AiDecision(

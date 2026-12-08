@@ -14,8 +14,59 @@ NEXT_DISPATCH_AT_KEY = 'garimpo:worker:next_dispatch_at'
 DEBOUNCE_PENDING_SET = 'garimpo:debounce:pending_leads'
 DEBOUNCE_BUFFER_PREFIX = 'garimpo:debounce:buffer:'
 DEBOUNCE_UNTIL_PREFIX = 'garimpo:debounce:until:'
+DEBOUNCE_FIRST_AT_PREFIX = 'garimpo:debounce:first_at:'
 LOCK_PREFIX = 'garimpo:lock:lead:'
 OUTGOING_MARKER_PREFIX = 'garimpo:outgoing:'
+
+INCOMPLETE_TRAILING_WORDS = (
+    'mas',
+    'porém',
+    'porem',
+    'porque',
+    'pq',
+    'que',
+    'e',
+    'ou',
+    'tipo',
+    'então',
+    'entao',
+    'pra',
+    'para',
+    'com',
+    'de',
+    'do',
+    'da',
+    'no',
+    'na',
+    'sobre',
+    'tipo',
+    'assim',
+)
+
+
+def compute_adaptive_debounce(
+    text: str,
+    *,
+    burst_count: int = 1,
+    base_seconds: int = 16,
+) -> int:
+    """Extend debounce slightly when the user is sending fragmented bubbles or mid-thought text."""
+    cleaned = (text or '').strip()
+    lower = cleaned.lower()
+    words = lower.split()
+    last_word = words[-1].rstrip('.,;:!?') if words else ''
+
+    looks_incomplete = (
+        cleaned.endswith(('...', ',', ':', ';', '-'))
+        or last_word in INCOMPLETE_TRAILING_WORDS
+        or (len(cleaned) < 28 and not cleaned.endswith(('?', '!', '.')))
+    )
+
+    if looks_incomplete:
+        return base_seconds + 8
+    if burst_count >= 2:
+        return base_seconds + 6
+    return base_seconds
 
 
 class RedisService:
@@ -85,17 +136,46 @@ class RedisService:
         return int(val) if val else 0
 
     # ------------------------------------------------------------------
-    # 2. Debounce (~10s grouping for fragmented WhatsApp messages)
+    # 2. Adaptive Debounce (grouping fragmented WhatsApp bursts)
     # ------------------------------------------------------------------
     async def push_debounce_message(
-        self, lead_id: str, text: str, debounce_seconds: int = 10
-    ) -> None:
-        until = time.time() + debounce_seconds
+        self,
+        lead_id: str,
+        text: str,
+        debounce_seconds: int = 16,
+        max_wait_seconds: int = 60,
+        adaptive: bool = True,
+    ) -> int:
+        now = time.time()
+        buffer_key = f'{DEBOUNCE_BUFFER_PREFIX}{lead_id}'
+        until_key = f'{DEBOUNCE_UNTIL_PREFIX}{lead_id}'
+        first_at_key = f'{DEBOUNCE_FIRST_AT_PREFIX}{lead_id}'
+
+        existing_count = int(await self.client.llen(buffer_key))
+        burst_count = existing_count + 1
+        effective_wait = (
+            compute_adaptive_debounce(
+                text, burst_count=burst_count, base_seconds=debounce_seconds
+            )
+            if adaptive
+            else debounce_seconds
+        )
+
+        first_at_raw = await self.client.get(first_at_key)
+        first_at = float(first_at_raw) if first_at_raw is not None else now
+        until = min(now + effective_wait, first_at + max(effective_wait, max_wait_seconds))
+
         pipe = self.client.pipeline()
-        pipe.rpush(f'{DEBOUNCE_BUFFER_PREFIX}{lead_id}', text)
-        pipe.set(f'{DEBOUNCE_UNTIL_PREFIX}{lead_id}', str(until))
+        pipe.rpush(buffer_key, text)
+        if first_at_raw is None:
+            pipe.set(first_at_key, str(first_at), ex=max_wait_seconds + 120)
+        pipe.set(until_key, str(until))
         pipe.sadd(DEBOUNCE_PENDING_SET, lead_id)
         await pipe.execute()
+        return max(1, int(round(until - now)))
+
+    async def has_pending_debounce(self, lead_id: str) -> bool:
+        return int(await self.client.llen(f'{DEBOUNCE_BUFFER_PREFIX}{lead_id}')) > 0
 
     async def get_ready_debounce_lead_ids(self) -> list[str]:
         lead_ids = await self.client.smembers(DEBOUNCE_PENDING_SET)
@@ -113,9 +193,10 @@ class RedisService:
     async def pop_debounce_messages(self, lead_id: str) -> list[str]:
         buffer_key = f'{DEBOUNCE_BUFFER_PREFIX}{lead_id}'
         until_key = f'{DEBOUNCE_UNTIL_PREFIX}{lead_id}'
+        first_at_key = f'{DEBOUNCE_FIRST_AT_PREFIX}{lead_id}'
         pipe = self.client.pipeline()
         pipe.lrange(buffer_key, 0, -1)
-        pipe.delete(buffer_key, until_key)
+        pipe.delete(buffer_key, until_key, first_at_key)
         pipe.srem(DEBOUNCE_PENDING_SET, lead_id)
         results = await pipe.execute()
         messages: list[str] = results[0] or []

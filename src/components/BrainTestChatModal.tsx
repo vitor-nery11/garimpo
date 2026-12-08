@@ -37,6 +37,17 @@ const QUICK_LEAD_REPLIES = [
   'Pode me mandar uma proposta ou ligar hoje à tarde?',
 ];
 
+const FRAGMENTED_BURST_SAMPLE = [
+  'Temos gestor de tráfego',
+  'Já pensamos, mas recebemos muitos cliente no WhatsApp direto do Google meu negócio',
+  'Um site institucional creio que não converteria com tanta facilidade quanto a página do Google',
+  'Passaria uma credibilidade organizacional',
+  'Mas em relação a conversão... creio que não.',
+  'Hoje as pessoas andam sem tempo',
+  'Sem tempo pra ler',
+  'Pra prestar atenção e querem algo rápido',
+];
+
 function nowLabel(): string {
   return new Date().toLocaleTimeString('pt-BR', {
     hour: '2-digit',
@@ -93,6 +104,8 @@ export function BrainTestChatModal({
   const [handedOff, setHandedOff] = useState(false);
   const [engineBadge, setEngineBadge] = useState<string>('Aguardando envio');
   const [errorText, setErrorText] = useState<string | null>(null);
+  const [burstMode, setBurstMode] = useState(false);
+  const [pendingBurstSeconds, setPendingBurstSeconds] = useState<number>(0);
 
   const [waTargetPhone, setWaTargetPhone] = useState(
     connectionConfig.alertPhone || '5573988323477'
@@ -103,6 +116,25 @@ export function BrainTestChatModal({
   const [waError, setWaError] = useState<string | null>(null);
 
   const endRef = useRef<HTMLDivElement | null>(null);
+  const messagesRef = useRef<SimMessage[]>([]);
+  const burstTimerRef = useRef<number | null>(null);
+  const burstTickRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    messagesRef.current = messages;
+  }, [messages]);
+
+  const clearBurstTimers = () => {
+    if (burstTimerRef.current !== null) {
+      window.clearTimeout(burstTimerRef.current);
+      burstTimerRef.current = null;
+    }
+    if (burstTickRef.current !== null) {
+      window.clearInterval(burstTickRef.current);
+      burstTickRef.current = null;
+    }
+    setPendingBurstSeconds(0);
+  };
 
   const openingPreview = useMemo(
     () => renderOpeningMessage(brain, companyName, city, niche),
@@ -125,6 +157,7 @@ export function BrainTestChatModal({
     nextCity = city,
     nextNiche = niche
   ) => {
+    clearBurstTimers();
     setMessages([
       {
         id: `sim-init-${Date.now()}`,
@@ -144,7 +177,10 @@ export function BrainTestChatModal({
       resetConversation();
       setWaTargetPhone(connectionConfig.alertPhone || '5573988323477');
       setWaError(null);
+    } else {
+      clearBurstTimers();
     }
+    return () => clearBurstTimers();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
@@ -154,25 +190,14 @@ export function BrainTestChatModal({
 
   if (!open) return null;
 
-  const sendLeadMessage = async (textToSend: string) => {
-    const trimmed = textToSend.trim();
-    if (!trimmed || isThinking) return;
-
+  const evaluateHistory = async (historyToEvaluate: SimMessage[]) => {
+    clearBurstTimers();
+    if (isThinking) return;
     setErrorText(null);
-    const userMsg: SimMessage = {
-      id: `sim-lead-${Date.now()}`,
-      sender: 'lead',
-      text: trimmed,
-      timeLabel: nowLabel(),
-    };
-
-    const nextHistory = [...messages, userMsg];
-    setMessages(nextHistory);
-    setDraft('');
     setIsThinking(true);
 
     try {
-      const apiHistory = nextHistory
+      const apiHistory = historyToEvaluate
         .filter(
           (m): m is SimMessage & { sender: 'lead' | 'ai' } =>
             m.sender === 'lead' || m.sender === 'ai'
@@ -254,7 +279,15 @@ export function BrainTestChatModal({
           .split(',')
           .map((t) => t.trim().toLowerCase())
           .filter(Boolean);
-        const lower = trimmed.toLowerCase();
+        const recentLeadBurst: string[] = [];
+        for (let i = historyToEvaluate.length - 1; i >= 0; i -= 1) {
+          if (historyToEvaluate[i].sender === 'lead') {
+            recentLeadBurst.unshift(historyToEvaluate[i].text);
+          } else {
+            break;
+          }
+        }
+        const lower = recentLeadBurst.join(' ').toLowerCase();
         if (triggers.some((t) => lower.includes(t))) {
           setHandedOff(true);
           setMessages((prev) => [
@@ -273,7 +306,7 @@ export function BrainTestChatModal({
             {
               id: `sim-ai-${Date.now()}`,
               sender: 'ai',
-              text: `Entendi! Para ${niche} em ${city}, focamos em captar quem já pesquisa no Google pronto para agendar no WhatsApp. Faz sentido ver um exemplo?`,
+              text: `Entendi! Para ${niche} em ${city}, focamos em uma página rápida de uma tela só que gera confiança e leva direto pro WhatsApp. Faz sentido ver um exemplo?`,
               timeLabel: nowLabel(),
             },
           ]);
@@ -286,6 +319,54 @@ export function BrainTestChatModal({
     } finally {
       setIsThinking(false);
     }
+  };
+
+  const sendLeadMessage = async (textToSend: string, forceImmediate = false) => {
+    const trimmed = textToSend.trim();
+    if (!trimmed || isThinking) return;
+
+    setErrorText(null);
+    const userMsg: SimMessage = {
+      id: `sim-lead-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+      sender: 'lead',
+      text: trimmed,
+      timeLabel: nowLabel(),
+    };
+
+    const nextHistory = [...messagesRef.current, userMsg];
+    messagesRef.current = nextHistory;
+    setMessages(nextHistory);
+    setDraft('');
+
+    if (burstMode && !forceImmediate) {
+      clearBurstTimers();
+      setPendingBurstSeconds(4);
+      burstTickRef.current = window.setInterval(() => {
+        setPendingBurstSeconds((prev) => (prev > 1 ? prev - 1 : 0));
+      }, 1000);
+      burstTimerRef.current = window.setTimeout(() => {
+        void evaluateHistory(messagesRef.current);
+      }, 4000);
+      return;
+    }
+
+    await evaluateHistory(nextHistory);
+  };
+
+  const sendFragmentedSample = async () => {
+    if (isThinking || handedOff) return;
+    clearBurstTimers();
+    const ts = nowLabel();
+    const burstMsgs: SimMessage[] = FRAGMENTED_BURST_SAMPLE.map((text, idx) => ({
+      id: `sim-burst-${Date.now()}-${idx}`,
+      sender: 'lead',
+      text,
+      timeLabel: ts,
+    }));
+    const nextHistory = [...messagesRef.current, ...burstMsgs];
+    messagesRef.current = nextHistory;
+    setMessages(nextHistory);
+    await evaluateHistory(nextHistory);
   };
 
   const handleStartWhatsAppTest = async () => {
@@ -584,23 +665,62 @@ export function BrainTestChatModal({
             </div>
 
             <div className="p-3.5 border-t border-[#2B2B2B] bg-[#202020] space-y-2.5">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="inline-flex items-center gap-1 text-[11px] text-[#7F7E7A] mr-1">
-                  <Sparkles className="w-3 h-3 text-[#C09EEB]" />
-                  Testes:
-                </span>
-                {QUICK_LEAD_REPLIES.map((promptText, idx) => (
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="inline-flex items-center gap-1 text-[11px] text-[#7F7E7A] mr-0.5">
+                    <Sparkles className="w-3 h-3 text-[#C09EEB]" />
+                    Testes:
+                  </span>
                   <button
-                    key={idx}
                     type="button"
                     disabled={isThinking || handedOff}
-                    onClick={() => void sendLeadMessage(promptText)}
-                    className="px-2 py-1 rounded bg-[#191919] hover:bg-[#2A2A2A] disabled:opacity-40 text-[11px] text-[#B4B4B2] border border-[#2F2F2F] transition-colors cursor-pointer"
+                    onClick={() => void sendFragmentedSample()}
+                    className="px-2 py-1 rounded bg-[#2E243B] hover:bg-[#3A2D4A] disabled:opacity-40 text-[11px] text-[#C09EEB] transition-colors cursor-pointer"
                   >
-                    {promptText.length > 42 ? `${promptText.slice(0, 42)}...` : promptText}
+                    8 msgs picotadas (real)
                   </button>
-                ))}
+                  {QUICK_LEAD_REPLIES.map((promptText, idx) => (
+                    <button
+                      key={idx}
+                      type="button"
+                      disabled={isThinking || handedOff}
+                      onClick={() => void sendLeadMessage(promptText, true)}
+                      className="px-2 py-1 rounded bg-[#191919] hover:bg-[#2A2A2A] disabled:opacity-40 text-[11px] text-[#B4B4B2] border border-[#2F2F2F] transition-colors cursor-pointer"
+                    >
+                      {promptText.length > 36 ? `${promptText.slice(0, 36)}...` : promptText}
+                    </button>
+                  ))}
+                </div>
+
+                <label className="inline-flex items-center gap-1.5 text-[11px] text-[#9B9A97] cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={burstMode}
+                    onChange={(e) => {
+                      setBurstMode(e.target.checked);
+                      if (!e.target.checked) clearBurstTimers();
+                    }}
+                    className="w-3.5 h-3.5 rounded accent-[#EBEBEB] cursor-pointer"
+                  />
+                  Modo picotado (agrupa 4s)
+                </label>
               </div>
+
+              {pendingBurstSeconds > 0 && (
+                <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-md bg-[#191919] border border-[#2F2F2F] text-[11px] text-[#9B9A97]">
+                  <span>
+                    Agrupando mensagens picotadas — IA responderá tudo junto em{' '}
+                    <strong className="font-mono text-[#EFEFEF]">{pendingBurstSeconds}s</strong>...
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void evaluateHistory(messagesRef.current)}
+                    className="px-2 py-0.5 rounded bg-white/[0.08] hover:bg-white/[0.14] text-[#EFEFEF] font-medium cursor-pointer"
+                  >
+                    Responder agora
+                  </button>
+                </div>
+              )}
 
               <form
                 onSubmit={(e) => {
@@ -617,7 +737,9 @@ export function BrainTestChatModal({
                   placeholder={
                     handedOff
                       ? 'IA pausada após transbordo. Clique em "Reiniciar" para testar novamente.'
-                      : 'Digite como o dono da empresa respondendo no WhatsApp...'
+                      : burstMode
+                        ? 'Envie várias mensagens curtas em sequência (a IA aguarda 4s e responde tudo junto)...'
+                        : 'Digite como o dono da empresa respondendo no WhatsApp...'
                   }
                   className="flex-1 px-3 py-2 rounded-md bg-[#191919] border border-[#2F2F2F] text-[13.5px] text-[#EFEFEF] placeholder:text-[#6F6E69] focus:outline-none focus:border-[#525252] disabled:opacity-50"
                 />
