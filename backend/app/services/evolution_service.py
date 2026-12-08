@@ -112,11 +112,18 @@ class EvolutionService:
                 )
                 if resp.status_code == 200:
                     data = resp.json()
-                    return {
-                        str(item.get('number', '')).split('@')[0]: bool(item.get('exists'))
-                        for item in data
-                        if isinstance(item, dict)
-                    }
+                    result: dict[str, bool] = {}
+                    for item in data:
+                        if not isinstance(item, dict):
+                            continue
+                        exists = bool(item.get('exists'))
+                        num = str(item.get('number', '')).split('@')[0].strip()
+                        jid = str(item.get('jid', '')).split('@')[0].strip()
+                        if num:
+                            result[num] = exists
+                        if jid:
+                            result[jid] = exists
+                    return result
         except Exception:
             pass
         return {phone: True for phone in phones}

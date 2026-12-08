@@ -17,7 +17,12 @@ from app.schemas.prospecting import (
 )
 from app.services.defaults import get_or_create_connection_settings
 from app.services.evolution_service import EvolutionService
-from app.services.prospecting_service import ProspectingService, normalize_brazil_phone
+from app.services.prospecting_service import (
+    ProspectingService,
+    brazil_phone_variants,
+    normalize_brazil_phone,
+    score_and_rank_candidates,
+)
 from app.services.redis_service import RedisService
 
 router = APIRouter(prefix='/prospecting', tags=['Prospecção'])
@@ -33,7 +38,9 @@ async def search_prospects(
 ) -> list[ProspectingCandidateOut]:
     conn = await get_or_create_connection_settings(db)
     existing_result = await db.execute(select(Lead.phone))
-    existing_phones = {row[0] for row in existing_result.all()}
+    existing_phones: set[str] = set()
+    for row in existing_result.all():
+        existing_phones.update(brazil_phone_variants(row[0]))
 
     candidates = await prospecting_service.search(
         city=payload.city,
@@ -49,7 +56,10 @@ async def search_prospects(
             [c.phone for c in candidates]
         )
         for c in candidates:
-            c.has_whatsapp = wa_map.get(c.phone, True)
+            variants = brazil_phone_variants(c.phone)
+            matched = [wa_map[v] for v in variants if v in wa_map]
+            c.has_whatsapp = any(matched) if matched else True
+        candidates = score_and_rank_candidates(candidates)
         await redis_service.increment_daily_stat('extracted', len(candidates))
 
     return candidates
@@ -62,14 +72,17 @@ async def enqueue_prospects(
     redis_service: RedisService = Depends(get_redis_service),
 ) -> BatchQueueResponse:
     existing_result = await db.execute(select(Lead.phone))
-    existing_phones = {row[0] for row in existing_result.all()}
+    existing_phones: set[str] = set()
+    for row in existing_result.all():
+        existing_phones.update(brazil_phone_variants(row[0]))
 
     created_ids: list[str] = []
     skipped = 0
 
     for item in payload.candidates:
         phone = normalize_brazil_phone(item.phone)
-        if not phone or phone in existing_phones:
+        variants = set(brazil_phone_variants(phone))
+        if not phone or (variants & existing_phones):
             skipped += 1
             continue
 
@@ -89,7 +102,7 @@ async def enqueue_prospects(
         )
         db.add(lead)
         await db.flush()
-        existing_phones.add(phone)
+        existing_phones.update(variants)
         created_ids.append(lead.id)
 
     await db.commit()

@@ -24,11 +24,17 @@ const DIAGNOSTIC_CONFIG: Record<
 export function DiagnosticBadge({
   diagnostic,
   compact = false,
+  isFreeSite = false,
 }: {
   diagnostic: SiteDiagnostic;
   compact?: boolean;
+  isFreeSite?: boolean;
 }) {
   const cfg = DIAGNOSTIC_CONFIG[diagnostic];
+  const label =
+    diagnostic === 'so_instagram' && isFreeSite
+      ? 'Site Gratuito (Wix / Canva / Google)'
+      : cfg.label;
 
   return (
     <span
@@ -37,7 +43,7 @@ export function DiagnosticBadge({
       }`}
     >
       <span className={`w-2 h-2 rounded-full shrink-0 ${cfg.dotClass}`} />
-      <span>{cfg.label}</span>
+      <span>{label}</span>
     </span>
   );
 }

@@ -11,13 +11,17 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from app.api.deps import get_evolution_service, get_redis_service
 from app.db.session import Base, get_db
 from app.main import create_app
+from app.schemas.prospecting import ProspectingCandidateOut
 from app.schemas.settings import WhatsAppStatusOut
 from app.services.ai_sdr_service import AiSdrService
 from app.services.prospecting_service import (
     ProspectingService,
     _extract_neighborhood_from_address,
     classify_website,
+    is_brazil_mobile_phone,
+    is_free_site_url,
     normalize_brazil_phone,
+    score_and_rank_candidates,
 )
 from app.services.redis_service import RedisService
 from app.worker.main import process_one_dispatch, process_ready_debounces
@@ -728,4 +732,124 @@ async def test_from_me_echo_race_condition_does_not_disable_ai(test_env):
         # AI must remain active!
         r_lead = await client.get(f'/api/v1/leads/{lead_id}')
         assert r_lead.json()['ai_active'] is True
+
+
+def test_classify_free_site_builders_and_mobile_phone():
+    for url in (
+        'https://clinicasorriso.wixsite.com/inicio',
+        'https://odontotop.my.canva.site/',
+        'https://sites.google.com/view/oficinaprime',
+        'https://estetica.negocio.site',
+    ):
+        diag, web, ig = classify_website(url)
+        assert diag == 'so_instagram'
+        assert web == url
+        assert ig is None
+        assert is_free_site_url(url) is True
+
+    assert is_free_site_url('https://odontopaulista.com.br') is False
+    assert is_brazil_mobile_phone('5511988421094') is True
+    assert is_brazil_mobile_phone('551133334444') is False
+
+
+@pytest.mark.asyncio
+async def test_prospecting_search_ranks_hottest_leads_first(test_env, monkeypatch):
+    app = test_env['app']
+    evolution_mock = test_env['evolution_mock']
+
+    # Mark one candidate as having NO WhatsApp to verify scoring penalty
+    evolution_mock.check_whatsapp_numbers.side_effect = lambda phones: {
+        p: (p != '5511988880004') for p in phones
+    }
+
+    async def fake_playwright_search(self, *, city, niche, limit, existing_phones):
+        return [
+            ProspectingCandidateOut(
+                id='c-site',
+                company_name='Clínica Já Tem Site',
+                niche=niche,
+                city=city,
+                neighborhood='Centro',
+                phone='5511988880001',
+                website_url='https://clinica.com.br',
+                diagnostic='possui_site',
+                rating=4.9,
+                reviews_count=200,
+            ),
+            ProspectingCandidateOut(
+                id='c-morno',
+                company_name='Consultório Novo',
+                niche=niche,
+                city=city,
+                neighborhood='Vila',
+                phone='551133334444',
+                diagnostic='sem_site',
+                rating=4.4,
+                reviews_count=3,
+            ),
+            ProspectingCandidateOut(
+                id='c-quente-free',
+                company_name='Clínica Sorriso Wix',
+                niche=niche,
+                city=city,
+                neighborhood='Moema',
+                phone='5511988880003',
+                website_url='https://sorriso.wixsite.com/site',
+                diagnostic='so_instagram',
+                is_free_site=True,
+                rating=4.8,
+                reviews_count=85,
+            ),
+            ProspectingCandidateOut(
+                id='c-no-wa',
+                company_name='Clínica Sem WhatsApp',
+                niche=niche,
+                city=city,
+                neighborhood='Lapa',
+                phone='5511988880004',
+                diagnostic='sem_site',
+                rating=4.9,
+                reviews_count=120,
+            ),
+            ProspectingCandidateOut(
+                id='c-closed',
+                company_name='Clínica Fechada',
+                niche=niche,
+                city=city,
+                neighborhood='Bela Vista',
+                phone='5511988880005',
+                diagnostic='sem_site',
+                rating=4.8,
+                reviews_count=90,
+                business_status='closed',
+            ),
+        ]
+
+    monkeypatch.setattr(ProspectingService, '_search_playwright', fake_playwright_search)
+
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url='http://test') as client:
+        resp = await client.post(
+            '/api/v1/prospecting/search',
+            json={'city': 'São Paulo', 'niche': 'Clínica Odontológica', 'limit': 10},
+        )
+        assert resp.status_code == 200
+        results = resp.json()
+        # All 5 results are preserved, ranked strictly hottest -> coldest
+        assert len(results) == 5
+        assert results[0]['id'] == 'c-quente-free'
+        assert results[0]['temperature'] == 'quente'
+        assert results[0]['lead_score'] >= 90
+        assert any('Site gratuito' in r for r in results[0]['score_reasons'])
+
+        assert results[1]['id'] == 'c-morno'
+        assert results[1]['temperature'] == 'morno'
+
+        cold_ids = [r['id'] for r in results[2:]]
+        assert set(cold_ids) == {'c-site', 'c-no-wa', 'c-closed'}
+        assert all(r['temperature'] == 'frio' for r in results[2:])
+        assert results[-1]['id'] == 'c-closed'
+        scores = [r['lead_score'] for r in results]
+        assert scores == sorted(scores, reverse=True)
+
 

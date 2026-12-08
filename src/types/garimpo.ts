@@ -1,5 +1,9 @@
 export type SiteDiagnostic = 'sem_site' | 'so_instagram' | 'possui_site';
 
+export type LeadTemperature = 'quente' | 'morno' | 'frio';
+
+export type BusinessStatus = 'active' | 'closed';
+
 export type FunnelStage =
   | 'na_fila'
   | 'abordado'
@@ -47,10 +51,16 @@ export interface ProspectingCandidate {
   websiteUrl?: string;
   instagramHandle?: string;
   diagnostic: SiteDiagnostic;
-  rating: number;
+  rating: number | null;
   reviewsCount: number;
   hasWhatsapp?: boolean;
   alreadyQueued?: boolean;
+  isMobilePhone?: boolean;
+  isFreeSite?: boolean;
+  businessStatus?: BusinessStatus;
+  leadScore: number;
+  temperature: LeadTemperature;
+  scoreReasons: string[];
 }
 
 export interface MessageTemplate {

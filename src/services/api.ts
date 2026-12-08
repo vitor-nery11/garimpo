@@ -1,9 +1,11 @@
 import type {
   BrainConfig,
+  BusinessStatus,
   ChatMessage,
   ConnectionConfig,
   FunnelStage,
   Lead,
+  LeadTemperature,
   MessageSender,
   ProspectingCandidate,
   SiteDiagnostic,
@@ -100,6 +102,12 @@ interface ApiCandidate {
   reviews_count?: number | null;
   has_whatsapp?: boolean;
   already_queued?: boolean;
+  is_mobile_phone?: boolean;
+  is_free_site?: boolean;
+  business_status?: BusinessStatus;
+  lead_score?: number;
+  temperature?: LeadTemperature;
+  score_reasons?: string[];
 }
 
 interface ApiBrainConfig {
@@ -209,10 +217,17 @@ export function mapApiCandidate(dto: ApiCandidate): ProspectingCandidate {
     websiteUrl: dto.website_url ?? undefined,
     instagramHandle: dto.instagram_handle ?? undefined,
     diagnostic: dto.diagnostic,
-    rating: dto.rating ?? 4.5,
+    rating: dto.rating ?? null,
     reviewsCount: dto.reviews_count ?? 0,
     hasWhatsapp: dto.has_whatsapp ?? true,
     alreadyQueued: dto.already_queued ?? false,
+    isMobilePhone: dto.is_mobile_phone ?? true,
+    isFreeSite: dto.is_free_site ?? false,
+    businessStatus: dto.business_status ?? 'active',
+    leadScore: dto.lead_score ?? (dto.diagnostic === 'possui_site' ? 30 : 70),
+    temperature:
+      dto.temperature ?? (dto.diagnostic === 'possui_site' ? 'frio' : 'morno'),
+    scoreReasons: dto.score_reasons ?? [],
   };
 }
 

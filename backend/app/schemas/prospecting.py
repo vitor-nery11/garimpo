@@ -1,6 +1,11 @@
+from typing import Literal
+
 from pydantic import BaseModel, Field
 
 from app.schemas.lead import SiteDiagnostic
+
+LeadTemperature = Literal['quente', 'morno', 'frio']
+BusinessStatus = Literal['active', 'closed']
 
 
 class ProspectingSearchRequest(BaseModel):
@@ -23,6 +28,12 @@ class ProspectingCandidateOut(BaseModel):
     reviews_count: int | None = None
     has_whatsapp: bool = True
     already_queued: bool = False
+    is_mobile_phone: bool = True
+    is_free_site: bool = False
+    business_status: BusinessStatus = 'active'
+    lead_score: int = Field(default=50, ge=0, le=100)
+    temperature: LeadTemperature = 'morno'
+    score_reasons: list[str] = Field(default_factory=list)
 
 
 class BatchQueueCandidate(BaseModel):

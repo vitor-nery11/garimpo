@@ -1,12 +1,13 @@
 import asyncio
 import logging
 import re
+import unicodedata
 from urllib.parse import quote_plus, urlparse
 
 import httpx
 
 from app.schemas.lead import SiteDiagnostic
-from app.schemas.prospecting import ProspectingCandidateOut
+from app.schemas.prospecting import BusinessStatus, LeadTemperature, ProspectingCandidateOut
 
 logger = logging.getLogger('garimpo.prospecting')
 
@@ -18,10 +19,122 @@ SOCIAL_OR_BIO_DOMAINS = (
     'beacons.ai',
     'wa.me',
     'api.whatsapp.com',
+    'whatsapp.com',
     'facebook.com',
     'fb.com',
     'tiktok.com',
+    'youtube.com',
+    'youtu.be',
+    'bit.ly',
+    'tinyurl.com',
+    'taplink.cc',
+    'campsite.bio',
+    'msha.ke',
+    'flow.page',
+    'lnk.bio',
+    'allmylinks.com',
+    'solo.to',
+    'hoo.be',
+    'card.link',
+    'g.page',
+    'm.me',
 )
+
+FREE_SITE_BUILDER_DOMAINS = (
+    'wixsite.com',
+    'canva.site',
+    'my.canva.site',
+    'sites.google.com',
+    'negocio.site',
+    'business.site',
+    'blogspot.com',
+    'wordpress.com',
+    'carrd.co',
+    'weebly.com',
+    'jimdofree.com',
+    'webnode.com.br',
+    'webnode.page',
+    'godaddysites.com',
+    'ueniweb.com',
+    'ola.click',
+    'cardapio.ai',
+    'anota.ai',
+    'instadelivery.com.br',
+    'goomer.app',
+    'menudino.com',
+    'pedir.site',
+    'kyte.site',
+)
+
+KNOWN_FRANCHISE_KEYWORDS = (
+    'odontocompany',
+    'orthodontic',
+    'sorridents',
+    'oral sin',
+    'oralsin',
+    'coife odonto',
+    'drogasil',
+    'droga raia',
+    'pague menos',
+    'drogaria sao paulo',
+    'smart fit',
+    'smartfit',
+    'bluefit',
+    'localiza',
+    'movida',
+    'porto seguro',
+    'o boticario',
+    'cacau show',
+    'mcdonald',
+    'burger king',
+    'subway',
+    'outback',
+    'carrefour',
+    'atacadao',
+    'magazine luiza',
+    'casas bahia',
+    'espacolaser',
+    'royal face',
+    'botoclinic',
+    'mais laser',
+    'chilli beans',
+    '5asec',
+    'wizard',
+    'kumon',
+    'ccaa',
+    'yazigi',
+)
+
+CLOSED_BUSINESS_MARKERS = (
+    'fechado permanentemente',
+    'permanently closed',
+    'fechado temporariamente',
+    'temporarily closed',
+)
+
+
+def _normalize_text(text: str) -> str:
+    nfkd = unicodedata.normalize('NFKD', text or '')
+    return ''.join(ch for ch in nfkd if not unicodedata.combining(ch)).lower()
+
+
+def _extract_host(url: str | None) -> tuple[str, str, str]:
+    cleaned = (url or '').strip()
+    if not cleaned:
+        return '', '', ''
+    if not cleaned.startswith(('http://', 'https://')):
+        cleaned = f'https://{cleaned}'
+    parsed = urlparse(cleaned)
+    host = parsed.netloc.lower().removeprefix('www.')
+    return cleaned, host, parsed.path
+
+
+def is_free_site_url(url: str | None) -> bool:
+    """Return True if the URL uses a free/amateur site builder instead of a custom domain."""
+    _, host, _ = _extract_host(url)
+    if not host:
+        return False
+    return any(domain in host for domain in FREE_SITE_BUILDER_DOMAINS)
 
 
 def classify_website(url: str | None) -> tuple[SiteDiagnostic, str | None, str | None]:
@@ -29,22 +142,171 @@ def classify_website(url: str | None) -> tuple[SiteDiagnostic, str | None, str |
     if not url or not url.strip():
         return 'sem_site', None, None
 
-    cleaned = url.strip()
-    if not cleaned.startswith(('http://', 'https://')):
-        cleaned = f'https://{cleaned}'
-
-    parsed = urlparse(cleaned)
-    host = parsed.netloc.lower().removeprefix('www.')
+    cleaned, host, path = _extract_host(url)
 
     if any(domain in host for domain in SOCIAL_OR_BIO_DOMAINS):
         handle: str | None = None
         if 'instagram.com' in host:
-            parts = [p for p in parsed.path.split('/') if p]
+            parts = [p for p in path.split('/') if p]
             if parts:
                 handle = f'@{parts[0]}'
         return 'so_instagram', None, handle
 
+    if any(domain in host for domain in FREE_SITE_BUILDER_DOMAINS):
+        return 'so_instagram', cleaned, None
+
     return 'possui_site', cleaned, None
+
+
+def is_brazil_mobile_phone(raw_phone: str | None) -> bool:
+    """Return True for Brazilian mobile numbers (55 + 2-digit DDD + 9 + 8 digits)."""
+    clean = normalize_brazil_phone(raw_phone)
+    return len(clean) == 13 and clean.startswith('55') and clean[4] == '9'
+
+
+def is_likely_franchise(company_name: str) -> bool:
+    """Detect well-known national franchises/chains unlikely to hire local agencies."""
+    norm = _normalize_text(company_name)
+    return any(keyword in norm for keyword in KNOWN_FRANCHISE_KEYWORDS)
+
+
+def evaluate_candidate_score(candidate: ProspectingCandidateOut) -> ProspectingCandidateOut:
+    """Calculate closing probability score (0-100), temperature, and qualification reasons."""
+    score = 0
+    reasons: list[str] = []
+
+    is_free_site = candidate.is_free_site or (
+        candidate.diagnostic == 'so_instagram' and is_free_site_url(candidate.website_url)
+    )
+    is_mobile = is_brazil_mobile_phone(candidate.phone)
+    candidate.is_free_site = is_free_site
+    candidate.is_mobile_phone = is_mobile
+
+    # 1. Digital gap / pain point (up to 36 pts)
+    if is_free_site:
+        score += 36
+        reasons.append('Site gratuito (alta chance de upgrade)')
+    elif candidate.diagnostic == 'sem_site':
+        score += 34
+        reasons.append('Sem site no Google')
+    elif candidate.diagnostic == 'so_instagram':
+        score += 32
+        reasons.append('Só Instagram/Bio (sem site próprio)')
+    else:
+        reasons.append('Já possui site próprio')
+
+    # 2. Business health & reputation on Google Maps (up to 34 pts)
+    rating = candidate.rating
+    reviews = candidate.reviews_count or 0
+
+    if rating is not None:
+        if rating >= 4.7:
+            score += 14
+            reasons.append(f'Excelente nota ({rating:.1f}★)')
+        elif rating >= 4.3:
+            score += 10
+            reasons.append(f'Boa nota ({rating:.1f}★)')
+        elif rating >= 4.0:
+            score += 6
+        else:
+            score += 1
+            reasons.append(f'Nota baixa ({rating:.1f}★)')
+
+    if 20 <= reviews <= 350:
+        score += 20
+        reasons.append(f'Negócio consolidado ({reviews} aval.)')
+    elif 10 <= reviews < 20:
+        score += 14
+        reasons.append(f'Negócio ativo ({reviews} aval.)')
+    elif 350 < reviews <= 1000:
+        score += 12
+        reasons.append(f'Alto volume ({reviews} aval.)')
+    elif 5 <= reviews < 10:
+        score += 8
+        reasons.append(f'Em crescimento ({reviews} aval.)')
+    elif reviews > 1000:
+        score += 6
+        reasons.append(f'Grande porte ({reviews} aval.)')
+    elif 1 <= reviews < 5:
+        score += 3
+        reasons.append(f'Poucas avaliações ({reviews})')
+    else:
+        reasons.append('Sem avaliações no Maps')
+
+    # 3. Direct closing channel: WhatsApp + mobile phone (up to 25 pts)
+    if candidate.has_whatsapp:
+        score += 18
+        reasons.append('WhatsApp ativo')
+    else:
+        score -= 25
+        reasons.append('Sem WhatsApp no número')
+
+    if is_mobile:
+        score += 7
+        reasons.append('Celular direto')
+    else:
+        score += 2
+        reasons.append('Telefone fixo')
+
+    # 4. Operational status & local-business fit (up to 5 pts + penalties)
+    if candidate.business_status == 'closed':
+        score -= 45
+        reasons.append('Fechado no Google Maps')
+    else:
+        score += 5
+
+    if is_likely_franchise(candidate.company_name):
+        score -= 18
+        reasons.append('Possível franquia/rede')
+
+    # Hard caps so score and temperature stay aligned for cold/unworkable profiles
+    if candidate.business_status == 'closed':
+        score = min(score, 15)
+    elif not candidate.has_whatsapp:
+        score = min(score, 30)
+    elif candidate.diagnostic == 'possui_site':
+        score = min(score, 35)
+
+    final_score = max(0, min(100, int(round(score))))
+
+    temperature: LeadTemperature
+    if (
+        final_score >= 75
+        and candidate.diagnostic != 'possui_site'
+        and candidate.has_whatsapp
+        and candidate.business_status != 'closed'
+    ):
+        temperature = 'quente'
+    elif (
+        final_score >= 45
+        and candidate.diagnostic != 'possui_site'
+        and candidate.has_whatsapp
+        and candidate.business_status != 'closed'
+    ):
+        temperature = 'morno'
+    else:
+        temperature = 'frio'
+
+    candidate.lead_score = final_score
+    candidate.temperature = temperature
+    candidate.score_reasons = reasons[:5]
+    return candidate
+
+
+def score_and_rank_candidates(
+    candidates: list[ProspectingCandidateOut],
+) -> list[ProspectingCandidateOut]:
+    """Score all candidates and sort from hottest (highest closing chance) to coldest."""
+    scored = [evaluate_candidate_score(c) for c in candidates]
+    scored.sort(
+        key=lambda c: (
+            -c.lead_score,
+            c.already_queued,
+            -(c.reviews_count or 0),
+            -(c.rating or 0.0),
+        )
+    )
+    return scored
 
 
 def normalize_brazil_phone(raw_phone: str | None) -> str:
@@ -264,6 +526,16 @@ class ProspectingService:
                                     )
 
                             diagnostic, website_url, ig_handle = classify_website(website_href)
+                            free_site = is_free_site_url(website_href)
+
+                            business_status: BusinessStatus = 'active'
+                            main_panel = detail_page.locator('div[role="main"]').first
+                            if await main_panel.count() > 0:
+                                panel_text = (await main_panel.inner_text()).lower()
+                                if any(marker in panel_text for marker in CLOSED_BUSINESS_MARKERS):
+                                    business_status = 'closed'
+
+                            phone_variants = set(brazil_phone_variants(phone))
 
                             return ProspectingCandidateOut(
                                 id=f'pw-{idx + 1}-{phone[-4:]}',
@@ -278,7 +550,10 @@ class ProspectingService:
                                 rating=rating,
                                 reviews_count=reviews_count,
                                 has_whatsapp=True,
-                                already_queued=phone in existing_phones,
+                                already_queued=bool(phone_variants & existing_phones),
+                                is_mobile_phone=is_brazil_mobile_phone(phone),
+                                is_free_site=free_site,
+                                business_status=business_status,
                             )
                         except Exception as exc:
                             logger.debug('Erro ao ler card %s: %s', place_url, exc)
@@ -321,7 +596,8 @@ class ProspectingService:
             'X-Goog-FieldMask': (
                 'places.id,places.displayName,places.formattedAddress,'
                 'places.nationalPhoneNumber,places.internationalPhoneNumber,'
-                'places.websiteUri,places.rating,places.userRatingCount'
+                'places.websiteUri,places.rating,places.userRatingCount,'
+                'places.businessStatus'
             ),
         }
         payload = {
@@ -343,9 +619,16 @@ class ProspectingService:
             if not phone:
                 continue
 
-            diagnostic, website_url, ig_handle = classify_website(place.get('websiteUri'))
+            raw_website = place.get('websiteUri')
+            diagnostic, website_url, ig_handle = classify_website(raw_website)
+            free_site = is_free_site_url(raw_website)
+            raw_status = str(place.get('businessStatus') or 'OPERATIONAL').upper()
+            business_status: BusinessStatus = (
+                'closed' if 'CLOSED' in raw_status else 'active'
+            )
             address = place.get('formattedAddress', '')
             neighborhood = address.split(',')[1].strip() if ',' in address else ''
+            phone_variants = set(brazil_phone_variants(phone))
 
             candidates.append(
                 ProspectingCandidateOut(
@@ -361,7 +644,10 @@ class ProspectingService:
                     rating=place.get('rating'),
                     reviews_count=place.get('userRatingCount'),
                     has_whatsapp=True,
-                    already_queued=phone in existing_phones,
+                    already_queued=bool(phone_variants & existing_phones),
+                    is_mobile_phone=is_brazil_mobile_phone(phone),
+                    is_free_site=free_site,
+                    business_status=business_status,
                 )
             )
         return candidates
@@ -390,9 +676,12 @@ class ProspectingService:
             if not phone:
                 continue
 
-            diagnostic, website_url, ig_handle = classify_website(place.get('website'))
+            raw_website = place.get('website')
+            diagnostic, website_url, ig_handle = classify_website(raw_website)
+            free_site = is_free_site_url(raw_website)
             address = place.get('address', '')
             neighborhood = address.split(',')[1].strip() if ',' in address else ''
+            phone_variants = set(brazil_phone_variants(phone))
 
             candidates.append(
                 ProspectingCandidateOut(
@@ -408,7 +697,10 @@ class ProspectingService:
                     rating=place.get('rating'),
                     reviews_count=place.get('ratingCount'),
                     has_whatsapp=True,
-                    already_queued=phone in existing_phones,
+                    already_queued=bool(phone_variants & existing_phones),
+                    is_mobile_phone=is_brazil_mobile_phone(phone),
+                    is_free_site=free_site,
+                    business_status='active',
                 )
             )
         return candidates
@@ -435,6 +727,8 @@ class ProspectingService:
             phone = base[2] if idx < len(samples) else f'55119{81000000 + idx * 173}'
             name = base[0] if idx < len(samples) else f'{niche.title()} Modelo {idx + 1}'
             diagnostic, website_url, ig_handle = classify_website(base[3])
+            free_site = is_free_site_url(base[3])
+            phone_variants = set(brazil_phone_variants(phone))
             results.append(
                 ProspectingCandidateOut(
                     id=f'demo-{idx + 1}',
@@ -449,7 +743,10 @@ class ProspectingService:
                     rating=base[4],
                     reviews_count=base[5],
                     has_whatsapp=True,
-                    already_queued=phone in existing_phones,
+                    already_queued=bool(phone_variants & existing_phones),
+                    is_mobile_phone=is_brazil_mobile_phone(phone),
+                    is_free_site=free_site,
+                    business_status='active',
                 )
             )
         return results
