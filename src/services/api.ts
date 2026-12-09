@@ -3,11 +3,13 @@ import type {
   BusinessStatus,
   ChatMessage,
   ConnectionConfig,
+  DismissedProspect,
   FunnelStage,
   Lead,
   LeadTemperature,
   MessageSender,
   ProspectingCandidate,
+  ProspectingSearchOptions,
   SiteDiagnostic,
 } from '../types/garimpo';
 
@@ -97,6 +99,7 @@ interface ApiCandidate {
   phone: string;
   website_url?: string | null;
   instagram_handle?: string | null;
+  maps_url?: string | null;
   diagnostic: SiteDiagnostic;
   rating?: number | null;
   reviews_count?: number | null;
@@ -104,10 +107,20 @@ interface ApiCandidate {
   already_queued?: boolean;
   is_mobile_phone?: boolean;
   is_free_site?: boolean;
+  weak_site?: boolean;
+  site_issues?: string[];
   business_status?: BusinessStatus;
   lead_score?: number;
   temperature?: LeadTemperature;
   score_reasons?: string[];
+}
+
+interface ApiDismissedProspect {
+  id: string;
+  phone: string;
+  company_name: string;
+  reason: string;
+  created_at: string;
 }
 
 interface ApiBrainConfig {
@@ -216,6 +229,7 @@ export function mapApiCandidate(dto: ApiCandidate): ProspectingCandidate {
     phone: dto.phone,
     websiteUrl: dto.website_url ?? undefined,
     instagramHandle: dto.instagram_handle ?? undefined,
+    mapsUrl: dto.maps_url ?? undefined,
     diagnostic: dto.diagnostic,
     rating: dto.rating ?? null,
     reviewsCount: dto.reviews_count ?? 0,
@@ -223,11 +237,23 @@ export function mapApiCandidate(dto: ApiCandidate): ProspectingCandidate {
     alreadyQueued: dto.already_queued ?? false,
     isMobilePhone: dto.is_mobile_phone ?? true,
     isFreeSite: dto.is_free_site ?? false,
+    weakSite: dto.weak_site ?? false,
+    siteIssues: dto.site_issues ?? [],
     businessStatus: dto.business_status ?? 'active',
     leadScore: dto.lead_score ?? (dto.diagnostic === 'possui_site' ? 30 : 70),
     temperature:
       dto.temperature ?? (dto.diagnostic === 'possui_site' ? 'frio' : 'morno'),
     scoreReasons: dto.score_reasons ?? [],
+  };
+}
+
+export function mapApiDismissed(dto: ApiDismissedProspect): DismissedProspect {
+  return {
+    id: dto.id,
+    phone: dto.phone,
+    companyName: dto.company_name,
+    reason: dto.reason,
+    createdAt: dto.created_at,
   };
 }
 
@@ -301,17 +327,46 @@ export const garimpoApi = {
   toggleWorker: () =>
     request<{ running: boolean }>('/worker/toggle', { method: 'POST' }),
 
-  searchProspects: async (city: string, niche: string, limit: number) => {
+  searchProspects: async (
+    city: string,
+    niche: string,
+    limit: number,
+    options?: ProspectingSearchOptions
+  ) => {
     const res = await request<ApiCandidate[]>(
       '/prospecting/search',
       {
         method: 'POST',
-        body: JSON.stringify({ city, niche, limit }),
+        body: JSON.stringify({
+          city,
+          niche,
+          limit,
+          only_hot: Boolean(options?.onlyHot),
+          audit_websites: options?.auditWebsites ?? true,
+        }),
       },
-      120000
+      240000
     );
     return res.map(mapApiCandidate);
   },
+
+  listBlacklist: async () => {
+    const res = await request<ApiDismissedProspect[]>('/prospecting/blacklist');
+    return res.map(mapApiDismissed);
+  },
+
+  addToBlacklist: async (phone: string, companyName: string, reason = '') => {
+    const res = await request<ApiDismissedProspect>('/prospecting/blacklist', {
+      method: 'POST',
+      body: JSON.stringify({ phone, company_name: companyName, reason }),
+    });
+    return mapApiDismissed(res);
+  },
+
+  removeFromBlacklist: (itemId: string) =>
+    request<{ deleted: boolean }>(`/prospecting/blacklist/${itemId}`, {
+      method: 'DELETE',
+    }),
 
   enqueueProspects: (candidates: ProspectingCandidate[]) =>
     request<{ enqueued_count: number; skipped_duplicates: number; lead_ids: string[] }>(
@@ -418,7 +473,7 @@ export const garimpoApi = {
     messages: Array<{ sender: 'lead' | 'ai'; text: string }>;
   }) =>
     request<{
-      action: 'reply' | 'handoff' | 'wrong_channel';
+      action: 'reply' | 'handoff' | 'wrong_channel' | 'ignore';
       reply_text: string | null;
       handoff_summary: string | null;
       reason: string | null;

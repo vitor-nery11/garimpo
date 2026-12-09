@@ -2,19 +2,26 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
+  ArrowUpDown,
+  Ban,
   CheckCircle2,
   CheckSquare,
   ExternalLink,
   Flame,
+  Globe,
+  History,
   Loader2,
   MapPin,
+  MessageCircle,
   MessageCircleOff,
+  RotateCcw,
   Search,
   Send,
   Smartphone,
   Snowflake,
   Star,
   ThermometerSun,
+  X,
 } from 'lucide-react';
 import { DiagnosticBadge } from '../components/DiagnosticBadge';
 import { useGarimpo } from '../context/GarimpoContext';
@@ -32,9 +39,13 @@ const QUICK_NICHES = [
   'Escritório Contábil',
 ];
 
+type SortBy = 'score' | 'rating' | 'reviews';
+type DiagnosticFilterValue = 'all' | SiteDiagnostic | 'weak_site';
+
 function isCandidateEligible(c: ProspectingCandidate): boolean {
+  const hasOpportunity = c.diagnostic !== 'possui_site' || Boolean(c.weakSite);
   return (
-    c.diagnostic !== 'possui_site' &&
+    hasOpportunity &&
     !c.alreadyQueued &&
     c.hasWhatsapp !== false &&
     c.businessStatus !== 'closed'
@@ -64,10 +75,25 @@ function isWarningReason(reason: string): boolean {
   );
 }
 
+function isOpportunityIssueReason(reason: string): boolean {
+  const lower = reason.toLowerCase();
+  return (
+    lower.includes('fora do ar') ||
+    lower.includes('sem https') ||
+    lower.includes('não adaptado') ||
+    lower.includes('sem botão whatsapp')
+  );
+}
+
 export function ProspectingPage() {
   const {
     searchResults,
     isSearching,
+    searchHistory,
+    clearSearchHistory,
+    blacklist,
+    dismissCandidate,
+    restoreBlacklisted,
     runProspectingSearch,
     sendCandidatesToQueue,
     setActiveTab,
@@ -76,8 +102,15 @@ export function ProspectingPage() {
   const [city, setCity] = useState('São Paulo');
   const [niche, setNiche] = useState('Clínica Odontológica');
   const [limit, setLimit] = useState<number>(15);
+  const [onlyHot, setOnlyHot] = useState<boolean>(false);
+  const [auditWebsites, setAuditWebsites] = useState<boolean>(true);
+
   const [temperatureFilter, setTemperatureFilter] = useState<'all' | LeadTemperature>('all');
-  const [diagnosticFilter, setDiagnosticFilter] = useState<'all' | SiteDiagnostic>('all');
+  const [diagnosticFilter, setDiagnosticFilter] = useState<DiagnosticFilterValue>('all');
+  const [hideQueued, setHideQueued] = useState<boolean>(false);
+  const [onlyWhatsapp, setOnlyWhatsapp] = useState<boolean>(false);
+  const [sortBy, setSortBy] = useState<SortBy>('score');
+  const [blacklistModalOpen, setBlacklistModalOpen] = useState<boolean>(false);
 
   const getDefaultSelection = (results: ProspectingCandidate[]) => {
     const hotEligible = results
@@ -96,16 +129,30 @@ export function ProspectingPage() {
   }, [searchResults]);
 
   const filteredResults = useMemo(() => {
-    return searchResults.filter((r) => {
+    const filtered = searchResults.filter((r) => {
       if (temperatureFilter !== 'all' && r.temperature !== temperatureFilter) {
         return false;
       }
-      if (diagnosticFilter !== 'all' && r.diagnostic !== diagnosticFilter) {
+      if (diagnosticFilter === 'weak_site') {
+        if (!r.weakSite) return false;
+      } else if (diagnosticFilter !== 'all' && r.diagnostic !== diagnosticFilter) {
         return false;
       }
+      if (hideQueued && r.alreadyQueued) return false;
+      if (onlyWhatsapp && r.hasWhatsapp === false) return false;
       return true;
     });
-  }, [searchResults, temperatureFilter, diagnosticFilter]);
+
+    return [...filtered].sort((a, b) => {
+      if (sortBy === 'rating') {
+        return (b.rating ?? -1) - (a.rating ?? -1) || b.reviewsCount - a.reviewsCount;
+      }
+      if (sortBy === 'reviews') {
+        return b.reviewsCount - a.reviewsCount || b.leadScore - a.leadScore;
+      }
+      return b.leadScore - a.leadScore || b.reviewsCount - a.reviewsCount;
+    });
+  }, [searchResults, temperatureFilter, diagnosticFilter, hideQueued, onlyWhatsapp, sortBy]);
 
   const counts = useMemo(
     () => ({
@@ -115,7 +162,9 @@ export function ProspectingPage() {
       frio: searchResults.filter((r) => r.temperature === 'frio').length,
       sem_site: searchResults.filter((r) => r.diagnostic === 'sem_site').length,
       so_instagram: searchResults.filter((r) => r.diagnostic === 'so_instagram').length,
-      possui_site: searchResults.filter((r) => r.diagnostic === 'possui_site').length,
+      weak_site: searchResults.filter((r) => r.weakSite).length,
+      possui_site: searchResults.filter((r) => r.diagnostic === 'possui_site' && !r.weakSite)
+        .length,
       hotEligible: searchResults.filter(
         (r) => isCandidateEligible(r) && r.temperature === 'quente'
       ).length,
@@ -144,7 +193,23 @@ export function ProspectingPage() {
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    runProspectingSearch(city, niche, limit);
+    runProspectingSearch(city, niche, limit, { onlyHot, auditWebsites });
+  };
+
+  const handleReplaySearch = (item: {
+    city: string;
+    niche: string;
+    limit: number;
+    onlyHot: boolean;
+  }) => {
+    setCity(item.city);
+    setNiche(item.niche);
+    setLimit(item.limit);
+    setOnlyHot(item.onlyHot);
+    runProspectingSearch(item.city, item.niche, item.limit, {
+      onlyHot: item.onlyHot,
+      auditWebsites,
+    });
   };
 
   const handleBatchSend = () => {
@@ -162,17 +227,28 @@ export function ProspectingPage() {
             Prospecção
           </h2>
           <p className="text-[13.5px] text-[#9B9A97] mt-1">
-            Busque negócios locais ranqueados automaticamente do mais quente ao mais frio.
+            Busque negócios locais, audite sites fracos e ranqueie automaticamente do mais quente ao mais frio.
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setActiveTab('kanban')}
-          className="inline-flex items-center gap-1.5 text-xs font-medium text-[#9B9A97] hover:text-[#EFEFEF] px-3 py-1.5 rounded-md bg-[#202020] border border-[#2F2F2F] hover:border-[#3F3F3F] transition-colors self-start sm:self-auto cursor-pointer"
-        >
-          Ver fila no Kanban <ArrowRight className="w-3.5 h-3.5" />
-        </button>
+        <div className="flex items-center gap-2 self-start sm:self-auto">
+          <button
+            type="button"
+            onClick={() => setBlacklistModalOpen(true)}
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-[#9B9A97] hover:text-[#EFEFEF] px-3 py-1.5 rounded-md bg-[#202020] border border-[#2F2F2F] hover:border-[#3F3F3F] transition-colors cursor-pointer"
+          >
+            <Ban className="w-3.5 h-3.5 text-[#7F7E7A]" />
+            Descartados ({blacklist.length})
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('kanban')}
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-[#9B9A97] hover:text-[#EFEFEF] px-3 py-1.5 rounded-md bg-[#202020] border border-[#2F2F2F] hover:border-[#3F3F3F] transition-colors cursor-pointer"
+          >
+            Ver fila no Kanban <ArrowRight className="w-3.5 h-3.5" />
+          </button>
+        </div>
       </div>
 
       {/* Search Form */}
@@ -220,6 +296,7 @@ export function ProspectingPage() {
               <option value={15}>15 empresas</option>
               <option value={25}>25 empresas</option>
               <option value={40}>40 empresas</option>
+              <option value={60}>60 empresas</option>
             </select>
           </div>
 
@@ -232,7 +309,7 @@ export function ProspectingPage() {
               {isSearching ? (
                 <>
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  Buscando...
+                  {onlyHot ? 'Garimpando...' : 'Buscando...'}
                 </>
               ) : (
                 <>
@@ -244,10 +321,34 @@ export function ProspectingPage() {
           </div>
         </div>
 
-        {/* Quick niches + score hint */}
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 pt-2.5 border-t border-[#2B2B2B]">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-[11px] text-[#6F6E69] mr-1">Sugestões:</span>
+        {/* Search Strategy Options + Quick Niches */}
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pt-2.5 border-t border-[#2B2B2B]">
+          <div className="flex flex-wrap items-center gap-3">
+            <label className="inline-flex items-center gap-2 text-xs text-[#DFDFDD] cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={onlyHot}
+                onChange={(e) => setOnlyHot(e.target.checked)}
+                className="w-3.5 h-3.5 rounded accent-[#F2A36B] cursor-pointer"
+              />
+              <Flame className="w-3.5 h-3.5 text-[#F2A36B]" />
+              <span>Completar só com quentes</span>
+            </label>
+
+            <label className="inline-flex items-center gap-2 text-xs text-[#DFDFDD] cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={auditWebsites}
+                onChange={(e) => setAuditWebsites(e.target.checked)}
+                className="w-3.5 h-3.5 rounded accent-[#EBEBEB] cursor-pointer"
+              />
+              <Globe className="w-3.5 h-3.5 text-[#7BB5E8]" />
+              <span>Auditar sites fracos (fora do ar / sem HTTPS)</span>
+            </label>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1">
+            <span className="text-[11px] text-[#6F6E69] mr-1">Nichos:</span>
             {QUICK_NICHES.map((item) => (
               <button
                 key={item}
@@ -263,22 +364,53 @@ export function ProspectingPage() {
               </button>
             ))}
           </div>
-
-          <span className="text-[11.5px] text-[#7F7E7A]">
-            Ranking 0–100: sem site / gratuito + boa nota + avaliações + WhatsApp ativo
-          </span>
         </div>
+
+        {/* Recent Searches History */}
+        {searchHistory.length > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-[#2B2B2B]">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="inline-flex items-center gap-1 text-[11px] text-[#6F6E69] mr-0.5">
+                <History className="w-3 h-3" /> Recentes:
+              </span>
+              {searchHistory.slice(0, 6).map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  disabled={isSearching}
+                  onClick={() => handleReplaySearch(item)}
+                  className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-[#191919] hover:bg-[#2A2A2A] border border-[#2C2C2C] text-[11.5px] text-[#B4B4B2] hover:text-[#EFEFEF] transition-colors cursor-pointer disabled:opacity-50"
+                  title="Clique para repetir esta busca"
+                >
+                  <span>
+                    {item.niche} · {item.city}
+                  </span>
+                  <span className="text-[10.5px] font-mono text-[#F2A36B]">
+                    {item.hotFound}🔥
+                  </span>
+                </button>
+              ))}
+            </div>
+
+            <button
+              type="button"
+              onClick={clearSearchHistory}
+              className="text-[11px] text-[#6F6E69] hover:text-[#B4B4B2] transition-colors cursor-pointer"
+            >
+              Limpar histórico
+            </button>
+          </div>
+        )}
       </form>
 
-      {/* Notion Database Toolbar: Filters + Batch Actions */}
+      {/* Notion Database Toolbar: Filters + Sort + Batch Actions */}
       <div className="flex flex-col gap-2.5">
         <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-2.5">
-          {/* Temperature Tabs */}
           <div className="flex flex-wrap items-center gap-1">
             <FilterTab
               active={temperatureFilter === 'all'}
               onClick={() => setTemperatureFilter('all')}
-              label={`Todos`}
+              label="Todos"
               count={counts.all}
             />
             <FilterTab
@@ -304,7 +436,6 @@ export function ProspectingPage() {
             />
           </div>
 
-          {/* Batch Actions */}
           <div className="flex flex-wrap items-center gap-1.5">
             <button
               type="button"
@@ -346,40 +477,92 @@ export function ProspectingPage() {
           </div>
         </div>
 
-        {/* Diagnostic Sub-filter */}
-        <div className="flex flex-wrap items-center gap-1 text-xs">
-          <span className="text-[11px] text-[#6F6E69] mr-1">Diagnóstico:</span>
-          <FilterTab
-            active={diagnosticFilter === 'all'}
-            onClick={() => setDiagnosticFilter('all')}
-            label="Todos"
-            count={counts.all}
-            subtle
-          />
-          <FilterTab
-            active={diagnosticFilter === 'sem_site'}
-            onClick={() => setDiagnosticFilter('sem_site')}
-            label="Sem site"
-            count={counts.sem_site}
-            dot="bg-[#E16F64]"
-            subtle
-          />
-          <FilterTab
-            active={diagnosticFilter === 'so_instagram'}
-            onClick={() => setDiagnosticFilter('so_instagram')}
-            label="Instagram / Site gratuito"
-            count={counts.so_instagram}
-            dot="bg-[#DFAB01]"
-            subtle
-          />
-          <FilterTab
-            active={diagnosticFilter === 'possui_site'}
-            onClick={() => setDiagnosticFilter('possui_site')}
-            label="Possui site"
-            count={counts.possui_site}
-            dot="bg-[#4DAB9A]"
-            subtle
-          />
+        {/* Sub-filters + Quick Toggles + Sort */}
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2 text-xs">
+          <div className="flex flex-wrap items-center gap-1">
+            <span className="text-[11px] text-[#6F6E69] mr-1">Diagnóstico:</span>
+            <FilterTab
+              active={diagnosticFilter === 'all'}
+              onClick={() => setDiagnosticFilter('all')}
+              label="Todos"
+              count={counts.all}
+              subtle
+            />
+            <FilterTab
+              active={diagnosticFilter === 'sem_site'}
+              onClick={() => setDiagnosticFilter('sem_site')}
+              label="Sem site"
+              count={counts.sem_site}
+              dot="bg-[#E16F64]"
+              subtle
+            />
+            <FilterTab
+              active={diagnosticFilter === 'so_instagram'}
+              onClick={() => setDiagnosticFilter('so_instagram')}
+              label="Instagram / Gratuito"
+              count={counts.so_instagram}
+              dot="bg-[#DFAB01]"
+              subtle
+            />
+            {counts.weak_site > 0 && (
+              <FilterTab
+                active={diagnosticFilter === 'weak_site'}
+                onClick={() => setDiagnosticFilter('weak_site')}
+                label="Site fraco"
+                count={counts.weak_site}
+                dot="bg-[#F2A36B]"
+                subtle
+              />
+            )}
+            <FilterTab
+              active={diagnosticFilter === 'possui_site'}
+              onClick={() => setDiagnosticFilter('possui_site')}
+              label="Possui site"
+              count={counts.possui_site}
+              dot="bg-[#4DAB9A]"
+              subtle
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setHideQueued((v) => !v)}
+              className={`px-2 py-1 rounded text-[11.5px] border transition-colors cursor-pointer ${
+                hideQueued
+                  ? 'bg-white/[0.09] text-[#EFEFEF] border-[#444444]'
+                  : 'bg-[#202020] text-[#8A8985] border-[#2C2C2C] hover:text-[#DFDFDD]'
+              }`}
+            >
+              Ocultar já na fila
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setOnlyWhatsapp((v) => !v)}
+              className={`px-2 py-1 rounded text-[11.5px] border transition-colors cursor-pointer ${
+                onlyWhatsapp
+                  ? 'bg-[#1F3329] text-[#7CC49A] border-[#2E4D3E]'
+                  : 'bg-[#202020] text-[#8A8985] border-[#2C2C2C] hover:text-[#DFDFDD]'
+              }`}
+            >
+              Só WhatsApp ativo
+            </button>
+
+            <div className="inline-flex items-center gap-1.5 pl-1 text-[11.5px] text-[#7F7E7A]">
+              <ArrowUpDown className="w-3 h-3" />
+              <select
+                value={sortBy}
+                onChange={(e) => setSortBy(e.target.value as SortBy)}
+                aria-label="Ordenar resultados"
+                className="bg-[#202020] border border-[#2C2C2C] rounded px-2 py-1 text-[11.5px] text-[#DFDFDD] focus:outline-none focus:border-[#525252]"
+              >
+                <option value="score">Ordenar: Score</option>
+                <option value="rating">Ordenar: Nota</option>
+                <option value="reviews">Ordenar: Avaliações</option>
+              </select>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -394,21 +577,26 @@ export function ProspectingPage() {
                 <th className="py-2.5 px-3">Empresa & sinais</th>
                 <th className="py-2.5 px-3">Presença digital</th>
                 <th className="py-2.5 px-3">Contato & Maps</th>
-                <th className="py-2.5 px-4 text-right">Status</th>
+                <th className="py-2.5 px-4 text-right">Status / Ações</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#262626] text-[13.5px]">
               {filteredResults.map((candidate) => {
                 const eligible = isCandidateEligible(candidate);
-                const isIgnored = candidate.diagnostic === 'possui_site';
+                const isIgnored = candidate.diagnostic === 'possui_site' && !candidate.weakSite;
                 const isClosed = candidate.businessStatus === 'closed';
                 const noWhatsapp = candidate.hasWhatsapp === false;
                 const isChecked = selectedIds.includes(candidate.id);
+                const mapsHref =
+                  candidate.mapsUrl ||
+                  `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
+                    `${candidate.companyName} ${candidate.city}`
+                  )}`;
 
                 return (
                   <tr
                     key={candidate.id}
-                    className={`transition-colors ${
+                    className={`group transition-colors ${
                       !eligible && !candidate.alreadyQueued
                         ? 'opacity-55 hover:bg-white/[0.02]'
                         : isChecked
@@ -435,8 +623,21 @@ export function ProspectingPage() {
                     </td>
 
                     <td className="py-3 px-3 align-top">
-                      <div className="font-medium text-[#EFEFEF] leading-snug">
-                        {candidate.companyName}
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-medium text-[#EFEFEF] leading-snug">
+                          {candidate.companyName}
+                        </span>
+                        <a
+                          href={mapsHref}
+                          target="_blank"
+                          rel="noreferrer"
+                          title="Abrir perfil no Google Maps"
+                          className="inline-flex items-center gap-0.5 text-[11px] text-[#7F7E7A] hover:text-[#EFEFEF] transition-colors shrink-0"
+                        >
+                          <MapPin className="w-3 h-3" />
+                          <span>Maps</span>
+                          <ExternalLink className="w-2.5 h-2.5" />
+                        </a>
                       </div>
                       <div className="text-xs text-[#8A8985] mt-0.5">
                         {candidate.niche}
@@ -448,13 +649,16 @@ export function ProspectingPage() {
                         <div className="flex flex-wrap gap-1 mt-2">
                           {candidate.scoreReasons.map((reason) => {
                             const warning = isWarningReason(reason);
+                            const issue = isOpportunityIssueReason(reason);
                             return (
                               <span
                                 key={reason}
                                 className={`inline-flex items-center px-1.5 py-0.5 rounded text-[11px] ${
-                                  warning
-                                    ? 'bg-[#3B2322]/80 text-[#F19A96]'
-                                    : 'bg-[#262626] text-[#B4B4B2]'
+                                  issue
+                                    ? 'bg-[#3D281D] text-[#F2A36B]'
+                                    : warning
+                                      ? 'bg-[#3B2322]/80 text-[#F19A96]'
+                                      : 'bg-[#262626] text-[#B4B4B2]'
                                 }`}
                               >
                                 {reason}
@@ -470,6 +674,7 @@ export function ProspectingPage() {
                         <DiagnosticBadge
                           diagnostic={candidate.diagnostic}
                           isFreeSite={candidate.isFreeSite}
+                          weakSite={candidate.weakSite}
                           compact
                         />
                         {candidate.instagramHandle && (
@@ -495,8 +700,21 @@ export function ProspectingPage() {
                     </td>
 
                     <td className="py-3 px-3 align-top">
-                      <div className="font-mono text-xs text-[#DFDFDD]">
-                        {formatBrazilPhone(candidate.phone)}
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-mono text-xs text-[#DFDFDD]">
+                          {formatBrazilPhone(candidate.phone)}
+                        </span>
+                        {!noWhatsapp && (
+                          <a
+                            href={`https://wa.me/${candidate.phone}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            title="Abrir conversa direta no WhatsApp"
+                            className="text-[#7F7E7A] hover:text-[#7CC49A] transition-colors"
+                          >
+                            <MessageCircle className="w-3.5 h-3.5" />
+                          </a>
+                        )}
                       </div>
                       <div className="flex flex-wrap items-center gap-2 mt-1">
                         {noWhatsapp ? (
@@ -531,33 +749,45 @@ export function ProspectingPage() {
                     </td>
 
                     <td className="py-3 px-4 text-right align-top">
-                      {candidate.alreadyQueued ? (
-                        <span className="inline-flex items-center px-2 py-1 rounded text-[11px] font-medium bg-[#1E2D3D] text-[#7BB5E8]">
-                          Já na fila
-                        </span>
-                      ) : isClosed ? (
-                        <span className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium bg-[#3B2322] text-[#F19A96]">
-                          <AlertTriangle className="w-3 h-3" />
-                          Fechado
-                        </span>
-                      ) : noWhatsapp ? (
-                        <span className="inline-flex items-center px-2 py-1 rounded text-[11px] font-medium bg-[#3B2322] text-[#F19A96]">
-                          Sem WhatsApp
-                        </span>
-                      ) : isIgnored ? (
-                        <span className="inline-flex items-center px-2 py-1 rounded text-[11px] font-medium bg-[#262626] text-[#8A8985]">
-                          Tem site
-                        </span>
-                      ) : candidate.temperature === 'quente' ? (
-                        <span className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium bg-[#3D281D] text-[#F2A36B]">
-                          <Flame className="w-3 h-3" />
-                          Quente
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center px-2 py-1 rounded text-[11px] font-medium bg-[#1F3329] text-[#7CC49A]">
-                          Elegível
-                        </span>
-                      )}
+                      <div className="inline-flex items-center justify-end gap-1.5">
+                        {candidate.alreadyQueued ? (
+                          <span className="inline-flex items-center px-2 py-1 rounded text-[11px] font-medium bg-[#1E2D3D] text-[#7BB5E8]">
+                            Já na fila
+                          </span>
+                        ) : isClosed ? (
+                          <span className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium bg-[#3B2322] text-[#F19A96]">
+                            <AlertTriangle className="w-3 h-3" />
+                            Fechado
+                          </span>
+                        ) : noWhatsapp ? (
+                          <span className="inline-flex items-center px-2 py-1 rounded text-[11px] font-medium bg-[#3B2322] text-[#F19A96]">
+                            Sem WhatsApp
+                          </span>
+                        ) : isIgnored ? (
+                          <span className="inline-flex items-center px-2 py-1 rounded text-[11px] font-medium bg-[#262626] text-[#8A8985]">
+                            Tem site
+                          </span>
+                        ) : candidate.temperature === 'quente' ? (
+                          <span className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium bg-[#3D281D] text-[#F2A36B]">
+                            <Flame className="w-3 h-3" />
+                            Quente
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center px-2 py-1 rounded text-[11px] font-medium bg-[#1F3329] text-[#7CC49A]">
+                            Elegível
+                          </span>
+                        )}
+
+                        <button
+                          type="button"
+                          onClick={() => void dismissCandidate(candidate)}
+                          title="Descartar empresa (não mostrar nas próximas buscas)"
+                          className="p-1 rounded text-[#6F6E69] hover:text-[#F19A96] hover:bg-[#3B2322]/50 transition-colors cursor-pointer"
+                          aria-label={`Descartar ${candidate.companyName}`}
+                        >
+                          <Ban className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 );
@@ -576,6 +806,68 @@ export function ProspectingPage() {
           </table>
         </div>
       </div>
+
+      {/* Blacklist Modal */}
+      {blacklistModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
+          <div className="w-full max-w-lg rounded-lg bg-[#202020] border border-[#333333] shadow-2xl shadow-black/60 flex flex-col max-h-[80vh] overflow-hidden">
+            <div className="px-4 py-3 border-b border-[#2B2B2B] flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <Ban className="w-4 h-4 text-[#F19A96]" />
+                <div>
+                  <h3 className="text-sm font-semibold text-[#EFEFEF]">
+                    Empresas descartadas ({blacklist.length})
+                  </h3>
+                  <p className="text-xs text-[#8A8985]">
+                    Estas empresas são ignoradas automaticamente nas próximas buscas.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setBlacklistModalOpen(false)}
+                className="p-1 rounded-md text-[#8A8985] hover:text-[#EFEFEF] hover:bg-white/[0.06] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto divide-y divide-[#282828] bg-[#191919]">
+              {blacklist.length === 0 ? (
+                <div className="p-8 text-center text-xs text-[#7F7E7A]">
+                  Nenhuma empresa descartada ainda. Use o ícone{' '}
+                  <Ban className="w-3 h-3 inline mx-0.5" /> em qualquer linha da tabela para
+                  ocultá-la permanentemente.
+                </div>
+              ) : (
+                blacklist.map((item) => (
+                  <div
+                    key={item.id}
+                    className="px-4 py-2.5 flex items-center justify-between gap-3"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-[13px] font-medium text-[#EFEFEF] truncate">
+                        {item.companyName}
+                      </div>
+                      <div className="text-[11px] font-mono text-[#7F7E7A]">
+                        {formatBrazilPhone(item.phone)}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void restoreBlacklisted(item.id)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-white/[0.06] hover:bg-white/[0.11] text-[11px] text-[#DFDFDD] transition-colors cursor-pointer shrink-0"
+                    >
+                      <RotateCcw className="w-3 h-3" />
+                      Restaurar
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

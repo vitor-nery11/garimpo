@@ -26,9 +26,12 @@ import type {
   BrainConfig,
   ConnectionConfig,
   DailyStats,
+  DismissedProspect,
   FunnelStage,
   Lead,
   ProspectingCandidate,
+  ProspectingSearchHistoryItem,
+  ProspectingSearchOptions,
   SiteDiagnostic,
   ToastNotification,
 } from '../types/garimpo';
@@ -52,7 +55,17 @@ interface GarimpoContextValue {
   // Prospecção
   searchResults: ProspectingCandidate[];
   isSearching: boolean;
-  runProspectingSearch: (city: string, niche: string, limit: number) => void;
+  searchHistory: ProspectingSearchHistoryItem[];
+  clearSearchHistory: () => void;
+  blacklist: DismissedProspect[];
+  dismissCandidate: (candidate: ProspectingCandidate, reason?: string) => Promise<void>;
+  restoreBlacklisted: (itemId: string) => Promise<void>;
+  runProspectingSearch: (
+    city: string,
+    niche: string,
+    limit: number,
+    options?: ProspectingSearchOptions
+  ) => void;
   sendCandidatesToQueue: (candidateIds: string[]) => void;
   // Kanban
   moveLeadStage: (leadId: string, newStage: FunnelStage) => void;
@@ -83,6 +96,9 @@ const STORAGE_KEYS = {
   brain: 'garimpo_brain_v1',
   connections: 'garimpo_connections_v2',
   stats: 'garimpo_stats_v2',
+  history: 'garimpo_search_history_v1',
+  blacklist: 'garimpo_blacklist_v1',
+  searchResults: 'garimpo_search_results_v1',
 };
 
 function loadFromStorage<T>(key: string, fallback: T): T {
@@ -226,12 +242,15 @@ function generateDynamicCandidates(
             ? `https://${slug}.wixsite.com/inicio`
             : undefined,
       instagramHandle: diagnostic === 'so_instagram' && !isFreeSite ? `@${slug}` : undefined,
+      mapsUrl: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${companyName} ${cleanCity}`)}`,
       rating,
       reviewsCount,
       hasWhatsapp: true,
       alreadyQueued: existingNames.has(companyName.toLowerCase()),
       isMobilePhone: true,
       isFreeSite,
+      weakSite: false,
+      siteIssues: [],
       businessStatus: 'active',
       leadScore,
       temperature,
@@ -268,9 +287,35 @@ export function GarimpoProvider({ children }: { children: ReactNode }) {
   const [workerRunning, setWorkerRunning] = useState<boolean>(true);
   const [apiWithinHours, setApiWithinHours] = useState<boolean | null>(null);
   const [nextDispatchSeconds, setNextDispatchSeconds] = useState<number>(0);
-  const [searchResults, setSearchResults] = useState<ProspectingCandidate[]>([]);
+  const [searchResults, setSearchResults] = useState<ProspectingCandidate[]>(() =>
+    loadFromStorage(STORAGE_KEYS.searchResults, [])
+  );
   const [isSearching, setIsSearching] = useState<boolean>(false);
+  const [searchHistory, setSearchHistory] = useState<ProspectingSearchHistoryItem[]>(() =>
+    loadFromStorage(STORAGE_KEYS.history, [])
+  );
+  const [blacklist, setBlacklist] = useState<DismissedProspect[]>(() =>
+    loadFromStorage(STORAGE_KEYS.blacklist, [])
+  );
   const [toasts, setToasts] = useState<ToastNotification[]>([]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEYS.searchResults, JSON.stringify(searchResults));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [searchResults]);
+
+  useEffect(() => {
+    localStorage.setItem(STORAGE_KEYS.history, JSON.stringify(searchHistory));
+  }, [searchHistory]);
+
+  useEffect(() => {
+    if (backendMode === 'demo') {
+      localStorage.setItem(STORAGE_KEYS.blacklist, JSON.stringify(blacklist));
+    }
+  }, [blacklist, backendMode]);
 
   const lastWaStatusRef = useRef<ApiWhatsAppStatus>({
     connected: false,
@@ -333,6 +378,23 @@ export function GarimpoProvider({ children }: { children: ReactNode }) {
       repliesReceivedToday: dashboard.metrics.replies_received_today,
     });
     setLeads(apiLeads);
+    const queuedTails = new Set(
+      apiLeads.map((l) => l.phone.replace(/\D/g, '').slice(-8)).filter(Boolean)
+    );
+    setSearchResults((prev) => {
+      if (prev.length === 0) return prev;
+      let changed = false;
+      const next = prev.map((item) => {
+        const tail = item.phone.replace(/\D/g, '').slice(-8);
+        const nowQueued = Boolean(tail && queuedTails.has(tail));
+        if (Boolean(item.alreadyQueued) !== nowQueued) {
+          changed = true;
+          return { ...item, alreadyQueued: nowQueued };
+        }
+        return item;
+      });
+      return changed ? next : prev;
+    });
     setSelectedChatLeadId((prev) => {
       if (prev && apiLeads.some((l) => l.id === prev)) return prev;
       return (
@@ -343,13 +405,15 @@ export function GarimpoProvider({ children }: { children: ReactNode }) {
     });
 
     if (includeSettings) {
-      const [brain, connRaw, waStatus] = await Promise.all([
+      const [brain, connRaw, waStatus, dismissedList] = await Promise.all([
         garimpoApi.getBrainSettings(),
         garimpoApi.getConnectionSettingsRaw(),
         garimpoApi.getWhatsAppStatus(),
+        garimpoApi.listBlacklist().catch(() => [] as DismissedProspect[]),
       ]);
       lastWaStatusRef.current = waStatus;
       setBrainConfig(brain);
+      setBlacklist(dismissedList);
       setConnectionConfig((prev) => ({
         ...mapApiConnToUi(connRaw, waStatus),
         whatsappQrBase64: waStatus.qr_code_base64 ?? prev.whatsappQrBase64 ?? null,
@@ -506,9 +570,119 @@ export function GarimpoProvider({ children }: { children: ReactNode }) {
     setActiveTab('chat');
   }, []);
 
+  const recordSearchHistory = useCallback(
+    (
+      city: string,
+      niche: string,
+      limit: number,
+      onlyHot: boolean,
+      results: ProspectingCandidate[]
+    ) => {
+      const cleanCity = city.trim();
+      const cleanNiche = niche.trim();
+      if (!cleanCity || !cleanNiche) return;
+      const hotFound = results.filter((r) => r.temperature === 'quente').length;
+      const entry: ProspectingSearchHistoryItem = {
+        id: `${Date.now()}`,
+        city: cleanCity,
+        niche: cleanNiche,
+        limit,
+        onlyHot,
+        totalFound: results.length,
+        hotFound,
+        timestamp: new Date().toISOString(),
+      };
+      setSearchHistory((prev) => {
+        const filtered = prev.filter(
+          (item) =>
+            !(
+              item.city.toLowerCase() === cleanCity.toLowerCase() &&
+              item.niche.toLowerCase() === cleanNiche.toLowerCase()
+            )
+        );
+        return [entry, ...filtered].slice(0, 8);
+      });
+    },
+    []
+  );
+
+  const clearSearchHistory = useCallback(() => {
+    setSearchHistory([]);
+  }, []);
+
+  const dismissCandidate = useCallback(
+    async (candidate: ProspectingCandidate, reason = 'Descartado na prospecção') => {
+      setSearchResults((prev) => prev.filter((item) => item.id !== candidate.id));
+      if (backendMode === 'api') {
+        try {
+          const saved = await garimpoApi.addToBlacklist(
+            candidate.phone,
+            candidate.companyName,
+            reason
+          );
+          setBlacklist((prev) => [
+            saved,
+            ...prev.filter((item) => item.id !== saved.id),
+          ]);
+          pushToast(
+            'Empresa descartada',
+            `${candidate.companyName} não aparecerá nas próximas buscas.`,
+            'info'
+          );
+        } catch {
+          pushToast(
+            'Erro ao descartar',
+            'Não foi possível salvar na blacklist do servidor.',
+            'warning'
+          );
+        }
+        return;
+      }
+
+      const localEntry: DismissedProspect = {
+        id: `bl-${Date.now()}`,
+        phone: candidate.phone,
+        companyName: candidate.companyName,
+        reason,
+        createdAt: new Date().toISOString(),
+      };
+      setBlacklist((prev) => [localEntry, ...prev]);
+      pushToast(
+        'Empresa descartada',
+        `${candidate.companyName} ocultada das buscas.`,
+        'info'
+      );
+    },
+    [backendMode, pushToast]
+  );
+
+  const restoreBlacklisted = useCallback(
+    async (itemId: string) => {
+      const target = blacklist.find((b) => b.id === itemId);
+      setBlacklist((prev) => prev.filter((b) => b.id !== itemId));
+      if (backendMode === 'api') {
+        try {
+          await garimpoApi.removeFromBlacklist(itemId);
+          pushToast(
+            'Empresa restaurada',
+            target ? `${target.companyName} pode voltar nas buscas.` : undefined,
+            'success'
+          );
+        } catch {
+          pushToast('Erro ao restaurar', 'Falha ao remover da blacklist.', 'warning');
+        }
+        return;
+      }
+      pushToast('Empresa restaurada', target?.companyName, 'success');
+    },
+    [backendMode, blacklist, pushToast]
+  );
+
   const runProspectingSearch = useCallback(
-    (city: string, niche: string, limit: number) => {
+    (city: string, niche: string, limit: number, options?: ProspectingSearchOptions) => {
       setIsSearching(true);
+      const onlyHot = Boolean(options?.onlyHot);
+      const auditWebsites = options?.auditWebsites ?? true;
 
       const executeSearch = async () => {
         let useApi = backendMode === 'api';
@@ -524,17 +698,25 @@ export function GarimpoProvider({ children }: { children: ReactNode }) {
 
         if (useApi) {
           try {
-            const results = await garimpoApi.searchProspects(city, niche, limit);
+            const results = await garimpoApi.searchProspects(city, niche, limit, {
+              onlyHot,
+              auditWebsites,
+            });
             setSearchResults(results);
+            recordSearchHistory(city, niche, limit, onlyHot, results);
             const hotCount = results.filter((r) => r.temperature === 'quente').length;
-            const warmCount = results.filter((r) => r.temperature === 'morno').length;
+            const weakSiteCount = results.filter((r) => r.weakSite).length;
             setDailyStats((prev) => ({
               ...prev,
               leadsExtractedToday: prev.leadsExtractedToday + results.length,
             }));
             pushToast(
-              `${results.length} empresas ranqueadas por chance de fechamento`,
-              `🔥 ${hotCount} quente(s) e 🟠 ${warmCount} morno(s) no topo da lista.`,
+              onlyHot
+                ? `${results.length} oportunidade(s) quente(s) encontrada(s)`
+                : `${results.length} empresas ranqueadas`,
+              weakSiteCount > 0
+                ? `${hotCount} quente(s) · ${weakSiteCount} site(s) fraco(s) para redesign.`
+                : `${hotCount} quente(s) no topo da lista.`,
               'info'
             );
           } catch (err) {
@@ -548,18 +730,25 @@ export function GarimpoProvider({ children }: { children: ReactNode }) {
         }
 
         window.setTimeout(() => {
-          const results = generateDynamicCandidates(city, niche, limit, leads);
+          const dismissedPhones = new Set(blacklist.map((b) => b.phone));
+          let results = generateDynamicCandidates(city, niche, limit * 2, leads).filter(
+            (r) => !dismissedPhones.has(r.phone)
+          );
+          if (onlyHot) {
+            results = results.filter((r) => r.temperature === 'quente' && !r.alreadyQueued);
+          }
+          results = results.slice(0, limit);
           setSearchResults(results);
+          recordSearchHistory(city, niche, limit, onlyHot, results);
           setIsSearching(false);
           const hotCount = results.filter((r) => r.temperature === 'quente').length;
-          const warmCount = results.filter((r) => r.temperature === 'morno').length;
           setDailyStats((prev) => ({
             ...prev,
             leadsExtractedToday: prev.leadsExtractedToday + results.length,
           }));
           pushToast(
             `${results.length} empresas ranqueadas (Modo Demo)`,
-            `🔥 ${hotCount} quente(s) e 🟠 ${warmCount} morno(s) no topo da lista.`,
+            `${hotCount} quente(s) no topo da lista.`,
             'info'
           );
         }, 650);
@@ -567,7 +756,7 @@ export function GarimpoProvider({ children }: { children: ReactNode }) {
 
       void executeSearch();
     },
-    [backendMode, leads, pushToast]
+    [backendMode, blacklist, leads, pushToast, recordSearchHistory]
   );
 
   const sendCandidatesToQueue = useCallback(
@@ -1028,6 +1217,11 @@ export function GarimpoProvider({ children }: { children: ReactNode }) {
     responseRate,
     searchResults,
     isSearching,
+    searchHistory,
+    clearSearchHistory,
+    blacklist,
+    dismissCandidate,
+    restoreBlacklisted,
     runProspectingSearch,
     sendCandidatesToQueue,
     moveLeadStage,

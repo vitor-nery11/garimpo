@@ -1,6 +1,7 @@
+from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.schemas.lead import SiteDiagnostic
 
@@ -12,6 +13,8 @@ class ProspectingSearchRequest(BaseModel):
     city: str = Field(..., min_length=2, max_length=120)
     niche: str = Field(..., min_length=2, max_length=120)
     limit: int = Field(default=15, ge=1, le=60)
+    only_hot: bool = False
+    audit_websites: bool = False
 
 
 class ProspectingCandidateOut(BaseModel):
@@ -23,6 +26,7 @@ class ProspectingCandidateOut(BaseModel):
     phone: str
     website_url: str | None = None
     instagram_handle: str | None = None
+    maps_url: str | None = None
     diagnostic: SiteDiagnostic
     rating: float | None = None
     reviews_count: int | None = None
@@ -30,10 +34,28 @@ class ProspectingCandidateOut(BaseModel):
     already_queued: bool = False
     is_mobile_phone: bool = True
     is_free_site: bool = False
+    weak_site: bool = False
+    site_issues: list[str] = Field(default_factory=list)
     business_status: BusinessStatus = 'active'
     lead_score: int = Field(default=50, ge=0, le=100)
     temperature: LeadTemperature = 'morno'
     score_reasons: list[str] = Field(default_factory=list)
+
+
+class DismissedProspectCreate(BaseModel):
+    phone: str = Field(..., min_length=8, max_length=32)
+    company_name: str = Field(..., min_length=1, max_length=255)
+    reason: str = Field(default='', max_length=120)
+
+
+class DismissedProspectOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    phone: str
+    company_name: str
+    reason: str
+    created_at: datetime
 
 
 class BatchQueueCandidate(BaseModel):

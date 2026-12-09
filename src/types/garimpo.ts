@@ -50,6 +50,7 @@ export interface ProspectingCandidate {
   phone: string;
   websiteUrl?: string;
   instagramHandle?: string;
+  mapsUrl?: string;
   diagnostic: SiteDiagnostic;
   rating: number | null;
   reviewsCount: number;
@@ -57,10 +58,36 @@ export interface ProspectingCandidate {
   alreadyQueued?: boolean;
   isMobilePhone?: boolean;
   isFreeSite?: boolean;
+  weakSite?: boolean;
+  siteIssues: string[];
   businessStatus?: BusinessStatus;
   leadScore: number;
   temperature: LeadTemperature;
   scoreReasons: string[];
+}
+
+export interface ProspectingSearchOptions {
+  onlyHot?: boolean;
+  auditWebsites?: boolean;
+}
+
+export interface DismissedProspect {
+  id: string;
+  phone: string;
+  companyName: string;
+  reason: string;
+  createdAt: string;
+}
+
+export interface ProspectingSearchHistoryItem {
+  id: string;
+  city: string;
+  niche: string;
+  limit: number;
+  onlyHot: boolean;
+  totalFound: number;
+  hotFound: number;
+  timestamp: string;
 }
 
 export interface MessageTemplate {

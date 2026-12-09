@@ -38,6 +38,14 @@ SOCIAL_OR_BIO_DOMAINS = (
     'card.link',
     'g.page',
     'm.me',
+    'linkzo.site',
+    'contate.me',
+    'whats.link',
+    'wa.link',
+    'instabio.cc',
+    'linkr.bio',
+    'linklist.bio',
+    'encurtador.com.br',
 )
 
 FREE_SITE_BUILDER_DOMAINS = (
@@ -170,6 +178,76 @@ def is_likely_franchise(company_name: str) -> bool:
     return any(keyword in norm for keyword in KNOWN_FRANCHISE_KEYWORDS)
 
 
+CRITICAL_SITE_ISSUES = (
+    'Site fora do ar',
+    'Sem HTTPS (Não seguro)',
+    'Não adaptado p/ celular',
+)
+
+
+async def audit_website_health(url: str, timeout: float = 3.5) -> list[str]:
+    """Quickly inspect a business website for redesign opportunities (offline, no HTTPS, no mobile, no WhatsApp)."""
+    cleaned, _, _ = _extract_host(url)
+    if not cleaned:
+        return []
+
+    issues: list[str] = []
+    headers = {
+        'User-Agent': (
+            'Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 '
+            '(KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36'
+        )
+    }
+    try:
+        async with httpx.AsyncClient(
+            timeout=timeout, follow_redirects=True, verify=True
+        ) as client:
+            resp = await client.get(cleaned, headers=headers)
+            if resp.status_code >= 400:
+                return ['Site fora do ar']
+            final_url = str(resp.url).lower()
+            if final_url.startswith('http://'):
+                issues.append('Sem HTTPS (Não seguro)')
+            html = (resp.text or '')[:65000].lower()
+            if '<html' in html or '<body' in html or '<head' in html:
+                if 'name="viewport"' not in html and "name='viewport'" not in html:
+                    issues.append('Não adaptado p/ celular')
+                if not any(
+                    tok in html
+                    for tok in ('wa.me', 'api.whatsapp.com', 'whatsapp', 'whats.link')
+                ):
+                    issues.append('Site sem botão WhatsApp')
+    except httpx.ConnectError as exc:
+        err_msg = str(exc).lower()
+        if 'ssl' in err_msg or 'certificate' in err_msg or 'tls' in err_msg:
+            issues.append('Sem HTTPS (Não seguro)')
+        else:
+            issues.append('Site fora do ar')
+    except Exception:
+        issues.append('Site fora do ar')
+
+    return issues
+
+
+async def audit_candidates_websites(
+    candidates: list[ProspectingCandidateOut], max_concurrent: int = 6
+) -> None:
+    """Concurrently audit websites of possui_site candidates to surface weak-site redesign leads."""
+    targets = [
+        c for c in candidates if c.diagnostic == 'possui_site' and c.website_url
+    ]
+    if not targets:
+        return
+
+    sem = asyncio.Semaphore(max_concurrent)
+
+    async def _check(cand: ProspectingCandidateOut) -> None:
+        async with sem:
+            cand.site_issues = await audit_website_health(cand.website_url or '')
+
+    await asyncio.gather(*[_check(c) for c in targets])
+
+
 def evaluate_candidate_score(candidate: ProspectingCandidateOut) -> ProspectingCandidateOut:
     """Calculate closing probability score (0-100), temperature, and qualification reasons."""
     score = 0
@@ -182,6 +260,13 @@ def evaluate_candidate_score(candidate: ProspectingCandidateOut) -> ProspectingC
     candidate.is_free_site = is_free_site
     candidate.is_mobile_phone = is_mobile
 
+    site_issues = list(candidate.site_issues or [])
+    has_critical_issue = any(issue in CRITICAL_SITE_ISSUES for issue in site_issues)
+    weak_site = candidate.diagnostic == 'possui_site' and (
+        has_critical_issue or len(site_issues) >= 2
+    )
+    candidate.weak_site = weak_site
+
     # 1. Digital gap / pain point (up to 36 pts)
     if is_free_site:
         score += 36
@@ -192,8 +277,19 @@ def evaluate_candidate_score(candidate: ProspectingCandidateOut) -> ProspectingC
     elif candidate.diagnostic == 'so_instagram':
         score += 32
         reasons.append('Só Instagram/Bio (sem site próprio)')
+    elif weak_site:
+        if 'Site fora do ar' in site_issues:
+            score += 32
+        elif 'Sem HTTPS (Não seguro)' in site_issues or 'Não adaptado p/ celular' in site_issues:
+            score += 28
+        else:
+            score += 24
+        for issue in site_issues[:2]:
+            reasons.append(issue)
     else:
         reasons.append('Já possui site próprio')
+        if site_issues:
+            reasons.append(site_issues[0])
 
     # 2. Business health & reputation on Google Maps (up to 34 pts)
     rating = candidate.rating
@@ -260,11 +356,12 @@ def evaluate_candidate_score(candidate: ProspectingCandidateOut) -> ProspectingC
         reasons.append('Possível franquia/rede')
 
     # Hard caps so score and temperature stay aligned for cold/unworkable profiles
+    has_digital_opportunity = candidate.diagnostic != 'possui_site' or weak_site
     if candidate.business_status == 'closed':
         score = min(score, 15)
     elif not candidate.has_whatsapp:
         score = min(score, 30)
-    elif candidate.diagnostic == 'possui_site':
+    elif not has_digital_opportunity:
         score = min(score, 35)
 
     final_score = max(0, min(100, int(round(score))))
@@ -272,14 +369,14 @@ def evaluate_candidate_score(candidate: ProspectingCandidateOut) -> ProspectingC
     temperature: LeadTemperature
     if (
         final_score >= 75
-        and candidate.diagnostic != 'possui_site'
+        and has_digital_opportunity
         and candidate.has_whatsapp
         and candidate.business_status != 'closed'
     ):
         temperature = 'quente'
     elif (
         final_score >= 45
-        and candidate.diagnostic != 'possui_site'
+        and has_digital_opportunity
         and candidate.has_whatsapp
         and candidate.business_status != 'closed'
     ):
@@ -365,36 +462,52 @@ class ProspectingService:
         provider: str,
         api_key: str,
         existing_phones: set[str],
+        dismissed_phones: set[str] | None = None,
+        only_hot: bool = False,
     ) -> list[ProspectingCandidateOut]:
+        dismissed = dismissed_phones or set()
+        fetch_limit = (
+            min(max(limit * 2 + 10, 25), 90)
+            if only_hot
+            else (min(limit + len(dismissed), 80) if dismissed else limit)
+        )
+
         if provider == 'playwright':
-            return await self._search_playwright(
+            raw = await self._search_playwright(
                 city=city,
                 niche=niche,
-                limit=limit,
+                limit=fetch_limit,
                 existing_phones=existing_phones,
             )
-
-        if not api_key.strip():
-            return self._fallback_candidates(
-                city=city, niche=niche, limit=limit, existing_phones=existing_phones
+        elif not api_key.strip():
+            raw = self._fallback_candidates(
+                city=city, niche=niche, limit=fetch_limit, existing_phones=existing_phones
             )
-
-        if provider == 'serper':
-            return await self._search_serper(
+        elif provider == 'serper':
+            raw = await self._search_serper(
                 city=city,
                 niche=niche,
-                limit=limit,
+                limit=fetch_limit,
+                api_key=api_key,
+                existing_phones=existing_phones,
+            )
+        else:
+            raw = await self._search_google_places(
+                city=city,
+                niche=niche,
+                limit=fetch_limit,
                 api_key=api_key,
                 existing_phones=existing_phones,
             )
 
-        return await self._search_google_places(
-            city=city,
-            niche=niche,
-            limit=limit,
-            api_key=api_key,
-            existing_phones=existing_phones,
-        )
+        if dismissed:
+            raw = [
+                c
+                for c in raw
+                if not (set(brazil_phone_variants(c.phone)) & dismissed)
+            ]
+
+        return raw if only_hot else raw[:limit]
 
     async def _search_playwright(
         self,
@@ -409,7 +522,7 @@ class ProspectingService:
 
         query = quote_plus(f'{niche} em {city}')
         maps_url = f'https://www.google.com/maps/search/{query}?hl=pt-BR'
-        target_urls_count = min(max(limit + 4, int(limit * 1.5)), 45)
+        target_urls_count = min(max(limit + 8, int(limit * 1.45)), 100)
 
         async with async_playwright() as p:
             browser = await p.chromium.launch(
@@ -451,7 +564,7 @@ class ProspectingService:
                 seen_urls: set[str] = set()
                 stagnant_scrolls = 0
 
-                while len(place_urls) < target_urls_count and stagnant_scrolls < 5:
+                while len(place_urls) < target_urls_count and stagnant_scrolls < 10:
                     anchors = await page.locator('a.hfpxzc').all()
                     before_count = len(place_urls)
                     for anchor in anchors:
@@ -473,8 +586,8 @@ class ProspectingService:
 
                 await page.close()
 
-                # Scrape place details concurrently with up to 4 tabs
-                semaphore = asyncio.Semaphore(4)
+                # Scrape place details concurrently with up to 6 tabs
+                semaphore = asyncio.Semaphore(6)
 
                 async def _scrape_one(idx: int, place_url: str) -> ProspectingCandidateOut | None:
                     async with semaphore:
@@ -546,6 +659,7 @@ class ProspectingService:
                                 phone=phone,
                                 website_url=website_url,
                                 instagram_handle=ig_handle,
+                                maps_url=place_url,
                                 diagnostic=diagnostic,
                                 rating=rating,
                                 reviews_count=reviews_count,
@@ -596,8 +710,8 @@ class ProspectingService:
             'X-Goog-FieldMask': (
                 'places.id,places.displayName,places.formattedAddress,'
                 'places.nationalPhoneNumber,places.internationalPhoneNumber,'
-                'places.websiteUri,places.rating,places.userRatingCount,'
-                'places.businessStatus'
+                'places.websiteUri,places.googleMapsUri,places.rating,'
+                'places.userRatingCount,places.businessStatus'
             ),
         }
         payload = {
@@ -630,16 +744,22 @@ class ProspectingService:
             neighborhood = address.split(',')[1].strip() if ',' in address else ''
             phone_variants = set(brazil_phone_variants(phone))
 
+            company_name = place.get('displayName', {}).get('text', 'Empresa')
+            maps_uri = place.get('googleMapsUri') or (
+                f'https://www.google.com/maps/search/?api=1&query={quote_plus(f"{company_name} {city}")}'
+            )
+
             candidates.append(
                 ProspectingCandidateOut(
                     id=place.get('id') or f'gp-{idx}',
-                    company_name=place.get('displayName', {}).get('text', 'Empresa'),
+                    company_name=company_name,
                     niche=niche,
                     city=city,
                     neighborhood=neighborhood,
                     phone=phone,
                     website_url=website_url,
                     instagram_handle=ig_handle,
+                    maps_url=maps_uri,
                     diagnostic=diagnostic,
                     rating=place.get('rating'),
                     reviews_count=place.get('userRatingCount'),
@@ -683,16 +803,25 @@ class ProspectingService:
             neighborhood = address.split(',')[1].strip() if ',' in address else ''
             phone_variants = set(brazil_phone_variants(phone))
 
+            company_name = place.get('title', 'Empresa')
+            cid = place.get('cid')
+            maps_uri = (
+                f'https://www.google.com/maps?cid={cid}'
+                if cid
+                else f'https://www.google.com/maps/search/?api=1&query={quote_plus(f"{company_name} {city}")}'
+            )
+
             candidates.append(
                 ProspectingCandidateOut(
-                    id=str(place.get('cid') or f'serper-{idx}'),
-                    company_name=place.get('title', 'Empresa'),
+                    id=str(cid or f'serper-{idx}'),
+                    company_name=company_name,
                     niche=niche,
                     city=city,
                     neighborhood=neighborhood,
                     phone=phone,
                     website_url=website_url,
                     instagram_handle=ig_handle,
+                    maps_url=maps_uri,
                     diagnostic=diagnostic,
                     rating=place.get('rating'),
                     reviews_count=place.get('ratingCount'),
@@ -739,6 +868,7 @@ class ProspectingService:
                     phone=phone,
                     website_url=website_url,
                     instagram_handle=ig_handle,
+                    maps_url=f'https://www.google.com/maps/search/?api=1&query={quote_plus(f"{name} {city}")}',
                     diagnostic=diagnostic,
                     rating=base[4],
                     reviews_count=base[5],

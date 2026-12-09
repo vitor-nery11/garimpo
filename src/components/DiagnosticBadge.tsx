@@ -25,12 +25,22 @@ export function DiagnosticBadge({
   diagnostic,
   compact = false,
   isFreeSite = false,
+  weakSite = false,
 }: {
   diagnostic: SiteDiagnostic;
   compact?: boolean;
   isFreeSite?: boolean;
+  weakSite?: boolean;
 }) {
-  const cfg = DIAGNOSTIC_CONFIG[diagnostic];
+  const cfg =
+    diagnostic === 'possui_site' && weakSite
+      ? {
+          dotClass: 'bg-[#F2A36B]',
+          badgeClass: 'bg-[#3D281D] text-[#F2A36B]',
+          label: 'Site fraco (redesign)',
+        }
+      : DIAGNOSTIC_CONFIG[diagnostic];
+
   const label =
     diagnostic === 'so_instagram' && isFreeSite
       ? 'Site gratuito'
