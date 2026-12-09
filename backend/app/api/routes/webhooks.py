@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends
 from sqlalchemy import select
@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_redis_service
 from app.core.config import get_settings
+from app.core.security import verify_webhook_secret
 from app.db.session import get_db
 from app.models.lead import Lead, Message
 from app.schemas.webhook import EvolutionWebhookPayload
@@ -79,7 +80,7 @@ def extract_phone_from_key(key: dict, data: dict | None = None) -> str:
     return ''
 
 
-@router.post('/evolution')
+@router.post('/evolution', dependencies=[Depends(verify_webhook_secret)])
 async def handle_evolution_webhook(
     payload: EvolutionWebhookPayload,
     db: AsyncSession = Depends(get_db),
@@ -126,9 +127,15 @@ async def handle_evolution_webhook(
         if await redis_service.is_marked_outgoing(lead.id, text):
             return {'status': 'ignored', 'reason': 'already_recorded_outgoing'}
 
+        # Temporal dedup window (120s) so repeated short replies on later days are never dropped
+        cutoff = datetime.now(timezone.utc) - timedelta(seconds=120)
         existing_same_text = await db.execute(
             select(Message.id)
-            .where(Message.lead_id == lead.id, Message.text == text)
+            .where(
+                Message.lead_id == lead.id,
+                Message.text == text,
+                Message.created_at >= cutoff,
+            )
             .limit(1)
         )
         if existing_same_text.scalar_one_or_none() is not None:
@@ -147,6 +154,9 @@ async def handle_evolution_webhook(
         lead.ai_active = False
         lead.last_message_at = now
         await db.commit()
+        await redis_service.publish_event(
+            'message_sent', {'lead_id': lead.id, 'sender': 'user'}
+        )
         return {'status': 'stored_manual_from_phone', 'lead_id': lead.id}
 
     now = datetime.now(timezone.utc)
@@ -165,6 +175,9 @@ async def handle_evolution_webhook(
 
     await db.commit()
     await redis_service.increment_daily_stat('replies', 1)
+    await redis_service.publish_event(
+        'message_received', {'lead_id': lead.id, 'sender': 'lead'}
+    )
 
     if lead.ai_active:
         settings = get_settings()

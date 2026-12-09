@@ -36,6 +36,8 @@ export interface Lead {
   aiActive: boolean;
   lastMessageMinutesAgo: number;
   handoffSummary?: string;
+  dispatchError?: string;
+  dispatchAttempts?: number;
   messages: ChatMessage[];
   rating?: number;
   reviewsCount?: number;
@@ -128,6 +130,28 @@ export interface DailyStats {
   leadsExtractedToday: number;
   messagesSentToday: number;
   repliesReceivedToday: number;
+}
+
+export interface IntegrationErrors {
+  aiErrorsToday: number;
+  evolutionErrorsToday: number;
+  failedDispatchesCount: number;
+}
+
+export interface ProspectingJobProgress {
+  jobId: string;
+  status: 'pending' | 'running' | 'completed' | 'failed';
+  progress: number;
+  step: string;
+  message: string;
+  totalFound: number;
+  error?: string | null;
+}
+
+export interface AuthState {
+  authRequired: boolean;
+  authenticated: boolean;
+  username: string | null;
 }
 
 export type AppTab =

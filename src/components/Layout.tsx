@@ -3,6 +3,7 @@ import {
   BrainCircuit,
   Kanban,
   LayoutDashboard,
+  LogOut,
   Menu,
   MessageSquareText,
   Pause,
@@ -42,6 +43,9 @@ export function formatCountdown(seconds: number): string {
 export function Layout({ children }: { children: ReactNode }) {
   const {
     backendMode,
+    sseConnected,
+    authState,
+    logout,
     retryApiConnection,
     activeTab,
     setActiveTab,
@@ -215,7 +219,13 @@ export function Layout({ children }: { children: ReactNode }) {
                   backendMode === 'api' ? 'bg-[#4DAB9A]' : 'bg-[#DFAB01]'
                 }`}
               />
-              <span>{backendMode === 'api' ? 'API conectada' : 'Modo offline'}</span>
+              <span>
+                {backendMode === 'api'
+                  ? sseConnected
+                    ? 'Tempo real (SSE)'
+                    : 'API conectada'
+                  : 'Modo offline'}
+              </span>
             </div>
             {backendMode === 'demo' && (
               <button
@@ -226,6 +236,17 @@ export function Layout({ children }: { children: ReactNode }) {
               >
                 <RefreshCw className="w-3 h-3" />
                 Reconectar
+              </button>
+            )}
+            {authState.authRequired && authState.authenticated && (
+              <button
+                type="button"
+                onClick={logout}
+                className="inline-flex items-center gap-1 text-[11px] text-[#9B9A97] hover:text-[#EFEFEF] cursor-pointer"
+                title="Sair da sessão"
+              >
+                <LogOut className="w-3 h-3" />
+                Sair
               </button>
             )}
           </div>

@@ -39,6 +39,8 @@ class LeadOut(BaseModel):
     stage: FunnelStage
     ai_active: bool
     handoff_summary: str | None = None
+    dispatch_error: str | None = None
+    dispatch_attempts: int = 0
     rating: float | None = None
     reviews_count: int | None = None
     last_message_at: datetime | None = None
@@ -74,8 +76,15 @@ class DailyMetricsOut(BaseModel):
     hot_leads_count: int
 
 
+class IntegrationErrorsOut(BaseModel):
+    ai_errors_today: int = 0
+    evolution_errors_today: int = 0
+    failed_dispatches_count: int = 0
+
+
 class DashboardOut(BaseModel):
     worker: WorkerStatusOut
     metrics: DailyMetricsOut
     hot_leads: list[LeadOut]
     stage_counts: dict[str, int]
+    errors: IntegrationErrorsOut = Field(default_factory=IntegrationErrorsOut)

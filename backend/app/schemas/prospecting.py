@@ -79,3 +79,17 @@ class BatchQueueResponse(BaseModel):
     enqueued_count: int
     skipped_duplicates: int
     lead_ids: list[str]
+
+
+ProspectingJobStatus = Literal['pending', 'running', 'completed', 'failed']
+
+
+class ProspectingJobOut(BaseModel):
+    job_id: str
+    status: ProspectingJobStatus
+    progress: int = Field(default=0, ge=0, le=100)
+    step: str = ''
+    message: str = ''
+    total_found: int = 0
+    results: list[ProspectingCandidateOut] = Field(default_factory=list)
+    error: str | None = None

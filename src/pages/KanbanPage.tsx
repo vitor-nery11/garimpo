@@ -1,10 +1,12 @@
 import { useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   Bot,
   Clock,
   GripVertical,
   MessageSquare,
   PauseCircle,
+  RotateCcw,
   Search,
 } from 'lucide-react';
 import { DiagnosticBadge } from '../components/DiagnosticBadge';
@@ -73,7 +75,7 @@ function formatElapsed(minutes: number, stage: FunnelStage): string {
 }
 
 export function KanbanPage() {
-  const { leads, moveLeadStage, openLeadInChat, pushToast } = useGarimpo();
+  const { leads, moveLeadStage, retryLeadDispatch, openLeadInChat, pushToast } = useGarimpo();
   const [searchQuery, setSearchQuery] = useState('');
   const [draggedLeadId, setDraggedLeadId] = useState<string | null>(null);
   const [dragOverStage, setDragOverStage] = useState<FunnelStage | null>(null);
@@ -185,6 +187,7 @@ export function KanbanPage() {
                         setDragOverStage(null);
                       }}
                       onOpenChat={() => openLeadInChat(lead.id)}
+                      onRetryDispatch={() => void retryLeadDispatch(lead.id)}
                       onStageSelect={(nextStage) => moveLeadStage(lead.id, nextStage)}
                     />
                   ))
@@ -204,6 +207,7 @@ function KanbanCard({
   onDragStart,
   onDragEnd,
   onOpenChat,
+  onRetryDispatch,
   onStageSelect,
 }: {
   lead: Lead;
@@ -211,6 +215,7 @@ function KanbanCard({
   onDragStart: () => void;
   onDragEnd: () => void;
   onOpenChat: () => void;
+  onRetryDispatch: () => void;
   onStageSelect: (stage: FunnelStage) => void;
 }) {
   return (
@@ -254,6 +259,29 @@ function KanbanCard({
           )}
         </span>
       </div>
+
+      {lead.dispatchError && (
+        <div className="rounded bg-[#3B2322]/70 border border-[#593330] px-2 py-1.5 flex items-center justify-between gap-2">
+          <span
+            className="inline-flex items-center gap-1 text-[11px] text-[#F19A96] truncate"
+            title={lead.dispatchError}
+          >
+            <AlertTriangle className="w-3 h-3 shrink-0" />
+            Erro no disparo ({lead.dispatchAttempts ?? 3}x)
+          </span>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onRetryDispatch();
+            }}
+            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/20 text-[10px] text-[#EFEFEF] shrink-0 cursor-pointer"
+          >
+            <RotateCcw className="w-2.5 h-2.5" />
+            Reenviar
+          </button>
+        </div>
+      )}
 
       <div className="pt-2 border-t border-[#303030] flex items-center justify-between gap-2">
         <span className="inline-flex items-center gap-1 text-[11px] font-mono text-[#7F7E7A]">

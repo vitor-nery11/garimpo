@@ -1,7 +1,9 @@
 import hashlib
+import json
 import time
 import uuid
 from datetime import datetime
+from typing import Any
 from zoneinfo import ZoneInfo
 
 import redis.asyncio as redis
@@ -17,6 +19,9 @@ DEBOUNCE_UNTIL_PREFIX = 'garimpo:debounce:until:'
 DEBOUNCE_FIRST_AT_PREFIX = 'garimpo:debounce:first_at:'
 LOCK_PREFIX = 'garimpo:lock:lead:'
 OUTGOING_MARKER_PREFIX = 'garimpo:outgoing:'
+WA_STATUS_CACHE_KEY = 'garimpo:cache:wa_status'
+EVENTS_CHANNEL = 'garimpo:events'
+PROSPECTING_JOB_PREFIX = 'garimpo:prospecting:job:'
 
 INCOMPLETE_TRAILING_WORDS = (
     'mas',
@@ -236,4 +241,64 @@ class RedisService:
 
     async def is_marked_outgoing(self, lead_id: str, text: str) -> bool:
         return bool(await self.client.exists(self._outgoing_key(lead_id, text)))
+
+    # ------------------------------------------------------------------
+    # 5. Cache de status WhatsApp (evita martelar Evolution API no polling)
+    # ------------------------------------------------------------------
+    async def get_cached_wa_status(self) -> dict[str, Any] | None:
+        raw = await self.client.get(WA_STATUS_CACHE_KEY)
+        if not raw:
+            return None
+        try:
+            data = json.loads(raw)
+            return data if isinstance(data, dict) else None
+        except Exception:
+            return None
+
+    async def set_cached_wa_status(self, data: dict[str, Any], ttl_seconds: int = 15) -> None:
+        await self.client.set(
+            WA_STATUS_CACHE_KEY, json.dumps(data, ensure_ascii=False), ex=ttl_seconds
+        )
+
+    async def invalidate_wa_status_cache(self) -> None:
+        await self.client.delete(WA_STATUS_CACHE_KEY)
+
+    # ------------------------------------------------------------------
+    # 6. Eventos em tempo real (Redis Pub/Sub -> SSE)
+    # ------------------------------------------------------------------
+    async def publish_event(self, event_type: str, payload: dict[str, Any] | None = None) -> None:
+        message = json.dumps(
+            {
+                'type': event_type,
+                'ts': time.time(),
+                'data': payload or {},
+            },
+            ensure_ascii=False,
+        )
+        try:
+            await self.client.publish(EVENTS_CHANNEL, message)
+        except Exception:
+            pass
+
+    # ------------------------------------------------------------------
+    # 7. Jobs assíncronos de prospecção (estado e progresso)
+    # ------------------------------------------------------------------
+    async def set_prospecting_job(
+        self, job_id: str, data: dict[str, Any], ttl_seconds: int = 3600
+    ) -> None:
+        await self.client.set(
+            f'{PROSPECTING_JOB_PREFIX}{job_id}',
+            json.dumps(data, ensure_ascii=False, default=str),
+            ex=ttl_seconds,
+        )
+
+    async def get_prospecting_job(self, job_id: str) -> dict[str, Any] | None:
+        raw = await self.client.get(f'{PROSPECTING_JOB_PREFIX}{job_id}')
+        if not raw:
+            return None
+        try:
+            data = json.loads(raw)
+            return data if isinstance(data, dict) else None
+        except Exception:
+            return None
 

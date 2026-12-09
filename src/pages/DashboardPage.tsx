@@ -21,6 +21,7 @@ export function DashboardPage() {
     leads,
     hotLeads,
     dailyStats,
+    integrationErrors,
     responseRate,
     workerRunning,
     toggleWorker,
@@ -29,8 +30,15 @@ export function DashboardPage() {
     brainConfig,
     connectionConfig,
     openLeadInChat,
+    retryLeadDispatch,
     setActiveTab,
   } = useGarimpo();
+
+  const failedLeads = leads.filter((l) => Boolean(l.dispatchError));
+  const hasTelemetryAlerts =
+    integrationErrors.failedDispatchesCount > 0 ||
+    integrationErrors.aiErrorsToday > 0 ||
+    integrationErrors.evolutionErrorsToday > 0;
 
   const workerActuallySending =
     workerRunning && isWithinBusinessHours && connectionConfig.whatsappConnected;
@@ -140,6 +148,58 @@ export function DashboardPage() {
           >
             Conectar WhatsApp
           </button>
+        </div>
+      )}
+
+      {/* Integration Telemetry & DLQ Alert Callout */}
+      {hasTelemetryAlerts && (
+        <div className="rounded-lg border border-[#47381F] bg-[#241E15] px-4 py-3 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[13px] text-[#E9B96E]">
+            <div className="flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 shrink-0" />
+              <span className="font-medium">Alertas de operação hoje</span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 text-xs font-mono">
+              {integrationErrors.failedDispatchesCount > 0 && (
+                <span className="px-2 py-0.5 rounded bg-[#3B2322] text-[#F19A96]">
+                  {integrationErrors.failedDispatchesCount} falha(s) de disparo (DLQ)
+                </span>
+              )}
+              {integrationErrors.aiErrorsToday > 0 && (
+                <span className="px-2 py-0.5 rounded bg-[#392E1E] text-[#E9B96E]">
+                  {integrationErrors.aiErrorsToday} erro(s) IA
+                </span>
+              )}
+              {integrationErrors.evolutionErrorsToday > 0 && (
+                <span className="px-2 py-0.5 rounded bg-[#392E1E] text-[#E9B96E]">
+                  {integrationErrors.evolutionErrorsToday} erro(s) WhatsApp
+                </span>
+              )}
+            </div>
+          </div>
+
+          {failedLeads.length > 0 && (
+            <div className="divide-y divide-[#332A1C] rounded-md border border-[#332A1C] bg-[#1B1813]">
+              {failedLeads.slice(0, 4).map((lead) => (
+                <div
+                  key={lead.id}
+                  className="px-3 py-2 flex items-center justify-between gap-3 text-xs"
+                >
+                  <div className="min-w-0">
+                    <span className="font-medium text-[#EFEFEF]">{lead.companyName}</span>
+                    <span className="text-[#9B9A97] ml-2 truncate">{lead.dispatchError}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void retryLeadDispatch(lead.id)}
+                    className="px-2.5 py-1 rounded bg-white/[0.08] hover:bg-white/[0.14] text-[#EFEFEF] shrink-0 cursor-pointer"
+                  >
+                    Tentar novamente
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
 

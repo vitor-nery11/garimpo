@@ -46,6 +46,13 @@ class Settings(BaseSettings):
     alert_whatsapp_phone: str = ''
     timezone: str = 'America/Sao_Paulo'
 
+    # Auth & Observability (auth enforced whenever auth_password is set)
+    auth_username: str = 'admin'
+    auth_password: str = ''
+    auth_secret_key: str = ''
+    auth_token_ttl_hours: int = 24
+    log_format: str = 'json'
+
 
 @lru_cache
 def get_settings() -> Settings:

@@ -1,4 +1,5 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
@@ -20,7 +21,17 @@ from app.services.evolution_service import EvolutionService
 from app.services.prospecting_service import brazil_phone_variants
 from app.services.redis_service import RedisService
 
+logger = logging.getLogger('garimpo.leads')
+
 router = APIRouter(prefix='/leads', tags=['Funil & Central de Chat'])
+
+DEDUP_WINDOW_SECONDS = 120
+
+
+def _as_utc(dt: datetime) -> datetime:
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
 
 
 async def _get_lead_or_404(db: AsyncSession, lead_id: str) -> Lead:
@@ -40,6 +51,7 @@ async def _get_lead_or_404(db: AsyncSession, lead_id: str) -> Lead:
 async def sync_whatsapp_messages(
     db: AsyncSession = Depends(get_db),
     evolution_service: EvolutionService = Depends(get_evolution_service),
+    redis_service: RedisService = Depends(get_redis_service),
 ) -> dict[str, int]:
     """Pull recent WhatsApp messages from Evolution API and backfill missing replies for known leads."""
     await evolution_service.ensure_webhook()
@@ -52,20 +64,21 @@ async def sync_whatsapp_messages(
     if not all_leads:
         return {'synced_messages': 0, 'updated_leads': 0}
 
-    # Build lookup map covering both 12-digit and 13-digit BR phone variants
     phone_to_lead: dict[str, Lead] = {}
     existing_ext_ids: set[str] = set()
-    existing_lead_texts: dict[str, set[str]] = {}
+    # Store (text, created_at_utc) tuples per lead for temporal deduplication
+    existing_lead_messages: dict[str, list[tuple[str, datetime]]] = {}
 
     for lead in all_leads:
         for variant in brazil_phone_variants(lead.phone):
             phone_to_lead[variant] = lead
-        existing_lead_texts[lead.id] = {m.text.strip() for m in lead.messages}
+        existing_lead_messages[lead.id] = [
+            (m.text.strip(), _as_utc(m.created_at)) for m in lead.messages
+        ]
         for m in lead.messages:
             if m.external_id:
                 existing_ext_ids.add(m.external_id)
 
-    # Sort Evolution records chronologically (oldest first)
     records_sorted = sorted(
         records,
         key=lambda r: int(r.get('messageTimestamp') or 0),
@@ -103,14 +116,21 @@ async def sync_whatsapp_messages(
         ext_id = str(key.get('id') or '') or None
         if ext_id and ext_id in existing_ext_ids:
             continue
-        if text in existing_lead_texts[lead.id]:
-            continue
 
         ts_raw = rec.get('messageTimestamp')
         try:
             msg_dt = datetime.fromtimestamp(int(ts_raw), tz=timezone.utc)
         except Exception:
             msg_dt = datetime.now(timezone.utc)
+
+        # Temporal deduplication: only skip identical text within ±DEDUP_WINDOW_SECONDS
+        is_recent_dup = any(
+            existing_text == text
+            and abs((msg_dt - existing_dt).total_seconds()) <= DEDUP_WINDOW_SECONDS
+            for existing_text, existing_dt in existing_lead_messages[lead.id]
+        )
+        if is_recent_dup:
+            continue
 
         sender = 'user' if from_me else 'lead'
         db.add(
@@ -124,13 +144,9 @@ async def sync_whatsapp_messages(
         )
         if ext_id:
             existing_ext_ids.add(ext_id)
-        existing_lead_texts[lead.id].add(text)
+        existing_lead_messages[lead.id].append((text, msg_dt))
 
-        lead_last = (
-            lead.last_message_at.replace(tzinfo=timezone.utc)
-            if lead.last_message_at and lead.last_message_at.tzinfo is None
-            else lead.last_message_at
-        )
+        lead_last = _as_utc(lead.last_message_at) if lead.last_message_at else None
         if lead_last is None or msg_dt > lead_last:
             lead.last_message_at = msg_dt
             if sender == 'user':
@@ -143,6 +159,10 @@ async def sync_whatsapp_messages(
 
     if synced_messages > 0:
         await db.commit()
+        await redis_service.publish_event(
+            'whatsapp_synced',
+            {'synced_messages': synced_messages, 'updated_leads': len(updated_lead_ids)},
+        )
 
     return {
         'synced_messages': synced_messages,
@@ -153,13 +173,49 @@ async def sync_whatsapp_messages(
 @router.get('', response_model=list[LeadOut])
 async def list_leads(
     stage: str | None = Query(default=None),
+    limit: int | None = Query(default=None, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+    include_messages: bool = Query(default=True),
     db: AsyncSession = Depends(get_db),
 ) -> list[LeadOut]:
-    query = select(Lead).options(selectinload(Lead.messages)).order_by(Lead.updated_at.desc())
+    query = select(Lead).order_by(Lead.updated_at.desc())
+    if include_messages:
+        query = query.options(selectinload(Lead.messages))
     if stage:
         query = query.where(Lead.stage == stage)
+    if offset:
+        query = query.offset(offset)
+    if limit is not None:
+        query = query.limit(limit)
+
     result = await db.execute(query)
-    return list(result.scalars().all())  # type: ignore[return-value]
+    leads = list(result.scalars().all())
+    if not include_messages:
+        return [
+            LeadOut(
+                id=lead.id,
+                company_name=lead.company_name,
+                niche=lead.niche,
+                city=lead.city,
+                neighborhood=lead.neighborhood,
+                phone=lead.phone,
+                website_url=lead.website_url,
+                instagram_handle=lead.instagram_handle,
+                diagnostic=lead.diagnostic,  # type: ignore[arg-type]
+                stage=lead.stage,  # type: ignore[arg-type]
+                ai_active=lead.ai_active,
+                handoff_summary=lead.handoff_summary,
+                dispatch_error=lead.dispatch_error,
+                dispatch_attempts=lead.dispatch_attempts,
+                rating=lead.rating,
+                reviews_count=lead.reviews_count,
+                last_message_at=lead.last_message_at,
+                created_at=lead.created_at,
+                messages=[],
+            )
+            for lead in leads
+        ]
+    return leads  # type: ignore[return-value]
 
 
 @router.get('/{lead_id}', response_model=LeadOut)
@@ -167,11 +223,37 @@ async def get_lead(lead_id: str, db: AsyncSession = Depends(get_db)) -> LeadOut:
     return await _get_lead_or_404(db, lead_id)  # type: ignore[return-value]
 
 
+@router.get('/{lead_id}/messages', response_model=list[MessageOut])
+async def list_lead_messages(
+    lead_id: str,
+    limit: int = Query(default=100, ge=1, le=500),
+    db: AsyncSession = Depends(get_db),
+) -> list[MessageOut]:
+    exists_res = await db.execute(select(Lead.id).where(Lead.id == lead_id))
+    if exists_res.scalar_one_or_none() is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail='Lead não encontrado.',
+        )
+    msg_res = await db.execute(
+        select(Message)
+        .where(Message.lead_id == lead_id)
+        .order_by(Message.created_at.asc())
+        .limit(limit)
+    )
+    return list(msg_res.scalars().all())  # type: ignore[return-value]
+
+
 @router.delete('/{lead_id}', response_model=dict[str, bool])
-async def delete_lead(lead_id: str, db: AsyncSession = Depends(get_db)) -> dict[str, bool]:
+async def delete_lead(
+    lead_id: str,
+    db: AsyncSession = Depends(get_db),
+    redis_service: RedisService = Depends(get_redis_service),
+) -> dict[str, bool]:
     lead = await _get_lead_or_404(db, lead_id)
     await db.delete(lead)
     await db.commit()
+    await redis_service.publish_event('lead_deleted', {'lead_id': lead_id})
     return {'deleted': True}
 
 
@@ -180,12 +262,16 @@ async def update_lead_stage(
     lead_id: str,
     payload: LeadStageUpdate,
     db: AsyncSession = Depends(get_db),
+    redis_service: RedisService = Depends(get_redis_service),
 ) -> LeadOut:
     lead = await _get_lead_or_404(db, lead_id)
     lead.stage = payload.stage
     if payload.stage in ('assumir_conversa', 'proposta_fechado', 'sem_interesse'):
         lead.ai_active = False
     await db.commit()
+    await redis_service.publish_event(
+        'lead_updated', {'lead_id': lead.id, 'stage': lead.stage}
+    )
     return await _get_lead_or_404(db, lead_id)  # type: ignore[return-value]
 
 
@@ -194,10 +280,37 @@ async def toggle_lead_ai(
     lead_id: str,
     payload: LeadAiToggle,
     db: AsyncSession = Depends(get_db),
+    redis_service: RedisService = Depends(get_redis_service),
 ) -> LeadOut:
     lead = await _get_lead_or_404(db, lead_id)
     lead.ai_active = payload.ai_active
     await db.commit()
+    await redis_service.publish_event(
+        'lead_updated', {'lead_id': lead.id, 'ai_active': lead.ai_active}
+    )
+    return await _get_lead_or_404(db, lead_id)  # type: ignore[return-value]
+
+
+@router.post('/{lead_id}/retry-dispatch', response_model=LeadOut)
+async def retry_lead_dispatch(
+    lead_id: str,
+    db: AsyncSession = Depends(get_db),
+    redis_service: RedisService = Depends(get_redis_service),
+) -> LeadOut:
+    """Clear DLQ error and re-enqueue a failed lead for first-message dispatch."""
+    lead = await _get_lead_or_404(db, lead_id)
+    lead.dispatch_error = None
+    lead.dispatch_attempts = 0
+    lead.stage = 'na_fila'
+    lead.ai_active = True
+    await db.commit()
+
+    await redis_service.client.delete(f'garimpo:dispatch:retries:{lead.id}')
+    queued = await redis_service.queued_lead_ids()
+    if lead.id not in queued:
+        await redis_service.enqueue_lead(lead.id)
+
+    await redis_service.publish_event('lead_requeued', {'lead_id': lead.id})
     return await _get_lead_or_404(db, lead_id)  # type: ignore[return-value]
 
 
@@ -211,9 +324,19 @@ async def send_manual_message(
 ) -> MessageOut:
     lead = await _get_lead_or_404(db, lead_id)
 
-    # Disparo via Evolution API (best-effort; registra histórico mesmo em modo offline)
+    # Mark outgoing before calling Evolution API to avoid fromMe echo races
     await redis_service.mark_outgoing_message(lead.id, payload.text)
-    await evolution_service.send_text_message(lead.phone, payload.text)
+    sent_ok = await evolution_service.send_text_message(lead.phone, payload.text)
+    if not sent_ok:
+        await redis_service.increment_daily_stat('evolution_errors', 1)
+        logger.warning(
+            'Envio manual recusado pela Evolution API',
+            extra={'event': 'manual_send_failed', 'lead_id': lead.id, 'phone': lead.phone},
+        )
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail='Falha ao enviar mensagem pelo WhatsApp (Evolution API). Verifique a conexão.',
+        )
 
     now = datetime.now(timezone.utc)
     msg = Message(lead_id=lead.id, sender='user', text=payload.text, created_at=now)
@@ -228,5 +351,8 @@ async def send_manual_message(
     await db.commit()
     await db.refresh(msg)
     await redis_service.increment_daily_stat('sent', 1)
+    await redis_service.publish_event(
+        'message_sent', {'lead_id': lead.id, 'sender': 'user', 'message_id': msg.id}
+    )
 
     return msg  # type: ignore[return-value]

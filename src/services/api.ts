@@ -1,20 +1,59 @@
 import type {
+  AuthState,
   BrainConfig,
   BusinessStatus,
   ChatMessage,
   ConnectionConfig,
   DismissedProspect,
   FunnelStage,
+  IntegrationErrors,
   Lead,
   LeadTemperature,
   MessageSender,
   ProspectingCandidate,
+  ProspectingJobProgress,
   ProspectingSearchOptions,
   SiteDiagnostic,
 } from '../types/garimpo';
 
 const API_BASE_URL =
   import.meta.env.VITE_API_URL?.replace(/\/$/, '') || 'http://localhost:8000/api/v1';
+
+const AUTH_TOKEN_KEY = 'garimpo_auth_token_v1';
+
+export function getAuthToken(): string | null {
+  try {
+    return localStorage.getItem(AUTH_TOKEN_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function setAuthToken(token: string): void {
+  try {
+    localStorage.setItem(AUTH_TOKEN_KEY, token);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function clearAuthToken(): void {
+  try {
+    localStorage.removeItem(AUTH_TOKEN_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export class ApiError extends Error {
+  status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+  }
+}
 
 async function request<T>(
   path: string,
@@ -23,11 +62,13 @@ async function request<T>(
 ): Promise<T> {
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+  const token = getAuthToken();
 
   try {
     const response = await fetch(`${API_BASE_URL}${path}`, {
       headers: {
         'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
         ...(init?.headers ?? {}),
       },
       signal: controller.signal,
@@ -43,7 +84,10 @@ async function request<T>(
       } catch {
         // Keep rawText
       }
-      throw new Error(message);
+      if (response.status === 401) {
+        window.dispatchEvent(new CustomEvent('garimpo:unauthorized'));
+      }
+      throw new ApiError(response.status, message);
     }
 
     return (await response.json()) as T;
@@ -83,6 +127,8 @@ interface ApiLead {
   stage: FunnelStage;
   ai_active: boolean;
   handoff_summary?: string | null;
+  dispatch_error?: string | null;
+  dispatch_attempts?: number;
   rating?: number | null;
   reviews_count?: number | null;
   last_message_at?: string | null;
@@ -169,6 +215,32 @@ export interface ApiDashboardResponse {
   };
   hot_leads: ApiLead[];
   stage_counts: Record<string, number>;
+  errors?: {
+    ai_errors_today: number;
+    evolution_errors_today: number;
+    failed_dispatches_count: number;
+  };
+}
+
+interface ApiProspectingJob {
+  job_id: string;
+  status: 'pending' | 'running' | 'completed' | 'failed';
+  progress: number;
+  step: string;
+  message: string;
+  total_found: number;
+  results: ApiCandidate[];
+  error?: string | null;
+}
+
+export function mapApiIntegrationErrors(
+  dto?: ApiDashboardResponse['errors']
+): IntegrationErrors {
+  return {
+    aiErrorsToday: dto?.ai_errors_today ?? 0,
+    evolutionErrorsToday: dto?.evolution_errors_today ?? 0,
+    failedDispatchesCount: dto?.failed_dispatches_count ?? 0,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -213,6 +285,8 @@ export function mapApiLead(dto: ApiLead): Lead {
     aiActive: dto.ai_active,
     lastMessageMinutesAgo: computeMinutesAgo(dto.last_message_at),
     handoffSummary: dto.handoff_summary ?? undefined,
+    dispatchError: dto.dispatch_error ?? undefined,
+    dispatchAttempts: dto.dispatch_attempts ?? 0,
     rating: dto.rating ?? undefined,
     reviewsCount: dto.reviews_count ?? undefined,
     messages: (dto.messages ?? []).map(mapApiMessage),
@@ -322,7 +396,85 @@ export function mapUiConnToApi(cfg: ConnectionConfig): ApiConnectionConfig {
 export const garimpoApi = {
   health: () => request<{ status: string; service: string }>('/health', undefined, 3000),
 
+  authStatus: async (): Promise<AuthState> => {
+    const res = await request<{
+      auth_required: boolean;
+      authenticated: boolean;
+      username: string | null;
+    }>('/auth/status', undefined, 4000);
+    return {
+      authRequired: res.auth_required,
+      authenticated: res.authenticated,
+      username: res.username,
+    };
+  },
+
+  login: async (username: string, password: string) => {
+    const res = await request<{
+      access_token: string;
+      token_type: string;
+      username: string;
+      expires_in: number;
+    }>('/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ username, password }),
+    });
+    setAuthToken(res.access_token);
+    return res;
+  },
+
+  getEventsStreamUrl: () => {
+    const token = getAuthToken();
+    return token
+      ? `${API_BASE_URL}/events/stream?token=${encodeURIComponent(token)}`
+      : `${API_BASE_URL}/events/stream`;
+  },
+
   getDashboard: () => request<ApiDashboardResponse>('/dashboard'),
+
+  createProspectingJob: async (
+    city: string,
+    niche: string,
+    limit: number,
+    options?: ProspectingSearchOptions
+  ): Promise<ProspectingJobProgress & { results: ProspectingCandidate[] }> => {
+    const res = await request<ApiProspectingJob>('/prospecting/jobs', {
+      method: 'POST',
+      body: JSON.stringify({
+        city,
+        niche,
+        limit,
+        only_hot: Boolean(options?.onlyHot),
+        audit_websites: options?.auditWebsites ?? true,
+      }),
+    });
+    return {
+      jobId: res.job_id,
+      status: res.status,
+      progress: res.progress,
+      step: res.step,
+      message: res.message,
+      totalFound: res.total_found,
+      error: res.error,
+      results: (res.results ?? []).map(mapApiCandidate),
+    };
+  },
+
+  getProspectingJob: async (
+    jobId: string
+  ): Promise<ProspectingJobProgress & { results: ProspectingCandidate[] }> => {
+    const res = await request<ApiProspectingJob>(`/prospecting/jobs/${jobId}`);
+    return {
+      jobId: res.job_id,
+      status: res.status,
+      progress: res.progress,
+      step: res.step,
+      message: res.message,
+      totalFound: res.total_found,
+      error: res.error,
+      results: (res.results ?? []).map(mapApiCandidate),
+    };
+  },
 
   toggleWorker: () =>
     request<{ running: boolean }>('/worker/toggle', { method: 'POST' }),
@@ -514,6 +666,13 @@ export const garimpoApi = {
 
   deleteLead: (leadId: string) =>
     request<{ deleted: boolean }>(`/leads/${leadId}`, { method: 'DELETE' }),
+
+  retryLeadDispatch: async (leadId: string) => {
+    const res = await request<ApiLead>(`/leads/${leadId}/retry-dispatch`, {
+      method: 'POST',
+    });
+    return mapApiLead(res);
+  },
 
   syncWhatsAppHistory: () =>
     request<{ synced_messages: number; updated_leads: number }>(

@@ -5,6 +5,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_evolution_service, get_redis_service
+from app.core.security import is_masked_secret, mask_secret
 from app.db.session import get_db
 from app.models.lead import BrainSettings, Lead, Message
 from app.schemas.settings import (
@@ -77,9 +78,9 @@ async def get_connection_settings(
     return ConnectionConfigSchema(
         alert_phone=conn.alert_phone,
         search_provider=conn.search_provider,  # type: ignore[arg-type]
-        search_api_key=conn.search_api_key,
+        search_api_key=mask_secret(conn.search_api_key),
         ai_provider=conn.ai_provider,  # type: ignore[arg-type]
-        ai_api_key=conn.ai_api_key,
+        ai_api_key=mask_secret(conn.ai_api_key),
     )
 
 
@@ -91,11 +92,19 @@ async def update_connection_settings(
     conn = await get_or_create_connection_settings(db)
     conn.alert_phone = payload.alert_phone
     conn.search_provider = payload.search_provider
-    conn.search_api_key = payload.search_api_key
+    if not is_masked_secret(payload.search_api_key):
+        conn.search_api_key = payload.search_api_key
     conn.ai_provider = payload.ai_provider
-    conn.ai_api_key = payload.ai_api_key
+    if not is_masked_secret(payload.ai_api_key):
+        conn.ai_api_key = payload.ai_api_key
     await db.commit()
-    return payload
+    return ConnectionConfigSchema(
+        alert_phone=conn.alert_phone,
+        search_provider=conn.search_provider,  # type: ignore[arg-type]
+        search_api_key=mask_secret(conn.search_api_key),
+        ai_provider=conn.ai_provider,  # type: ignore[arg-type]
+        ai_api_key=mask_secret(conn.ai_api_key),
+    )
 
 
 @router.get('/whatsapp/status', response_model=WhatsAppStatusOut)
@@ -108,14 +117,18 @@ async def get_whatsapp_status(
 @router.post('/whatsapp/connect', response_model=WhatsAppStatusOut)
 async def connect_whatsapp(
     evolution_service: EvolutionService = Depends(get_evolution_service),
+    redis_service: RedisService = Depends(get_redis_service),
 ) -> WhatsAppStatusOut:
+    await redis_service.invalidate_wa_status_cache()
     return await evolution_service.connect_qr_code()
 
 
 @router.post('/whatsapp/logout', response_model=dict[str, bool])
 async def logout_whatsapp(
     evolution_service: EvolutionService = Depends(get_evolution_service),
+    redis_service: RedisService = Depends(get_redis_service),
 ) -> dict[str, bool]:
+    await redis_service.invalidate_wa_status_cache()
     ok = await evolution_service.logout_instance()
     return {'logged_out': ok}
 

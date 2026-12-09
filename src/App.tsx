@@ -1,4 +1,6 @@
+import { Navigate, Route, Routes } from 'react-router-dom';
 import { Layout } from './components/Layout';
+import { LoginScreen } from './components/LoginScreen';
 import { GarimpoProvider, useGarimpo } from './context/GarimpoContext';
 import { BrainPage } from './pages/BrainPage';
 import { ChatPage } from './pages/ChatPage';
@@ -7,33 +9,33 @@ import { DashboardPage } from './pages/DashboardPage';
 import { KanbanPage } from './pages/KanbanPage';
 import { ProspectingPage } from './pages/ProspectingPage';
 
-function AppRouter() {
-  const { activeTab } = useGarimpo();
+function AppShell() {
+  const { authState, login } = useGarimpo();
 
-  switch (activeTab) {
-    case 'dashboard':
-      return <DashboardPage />;
-    case 'prospeccao':
-      return <ProspectingPage />;
-    case 'kanban':
-      return <KanbanPage />;
-    case 'chat':
-      return <ChatPage />;
-    case 'cerebro':
-      return <BrainPage />;
-    case 'conexoes':
-      return <ConnectionsPage />;
-    default:
-      return <DashboardPage />;
+  if (authState.authRequired && !authState.authenticated) {
+    return <LoginScreen onLogin={login} />;
   }
+
+  return (
+    <Layout>
+      <Routes>
+        <Route path="/" element={<DashboardPage />} />
+        <Route path="/prospeccao" element={<ProspectingPage />} />
+        <Route path="/kanban" element={<KanbanPage />} />
+        <Route path="/chat" element={<ChatPage />} />
+        <Route path="/chat/:leadId" element={<ChatPage />} />
+        <Route path="/cerebro" element={<BrainPage />} />
+        <Route path="/conexoes" element={<ConnectionsPage />} />
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Routes>
+    </Layout>
+  );
 }
 
 export default function App() {
   return (
     <GarimpoProvider>
-      <Layout>
-        <AppRouter />
-      </Layout>
+      <AppShell />
     </GarimpoProvider>
   );
 }

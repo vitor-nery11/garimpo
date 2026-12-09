@@ -7,6 +7,7 @@ from sqlalchemy import (
     DateTime,
     Float,
     ForeignKey,
+    Index,
     Integer,
     String,
     Text,
@@ -39,9 +40,13 @@ class Lead(Base):
     stage: Mapped[str] = mapped_column(String(32), nullable=False, default='na_fila', index=True)
     ai_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     handoff_summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    dispatch_error: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    dispatch_attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     rating: Mapped[float | None] = mapped_column(Float, nullable=True)
     reviews_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    last_message_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_message_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True, index=True
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow
@@ -57,6 +62,9 @@ class Lead(Base):
 
 class Message(Base):
     __tablename__ = 'messages'
+    __table_args__ = (
+        Index('ix_messages_lead_id_created_at', 'lead_id', 'created_at'),
+    )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
     lead_id: Mapped[str] = mapped_column(

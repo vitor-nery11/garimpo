@@ -1,4 +1,9 @@
-from fastapi import APIRouter, Depends, HTTPException
+import asyncio
+from collections.abc import Awaitable, Callable
+import logging
+import uuid
+
+from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -15,6 +20,7 @@ from app.schemas.prospecting import (
     DismissedProspectCreate,
     DismissedProspectOut,
     ProspectingCandidateOut,
+    ProspectingJobOut,
     ProspectingSearchRequest,
 )
 from app.services.defaults import get_or_create_connection_settings
@@ -28,40 +34,52 @@ from app.services.prospecting_service import (
 )
 from app.services.redis_service import RedisService
 
+logger = logging.getLogger('garimpo.prospecting')
 router = APIRouter(prefix='/prospecting', tags=['Prospecção'])
 
+# Keep strong references to background tasks so GC does not drop running jobs
+_ACTIVE_JOBS: set[asyncio.Task[None]] = set()
 
-@router.post('/search', response_model=list[ProspectingCandidateOut])
-async def search_prospects(
+ProgressCallback = Callable[[int, str, str], Awaitable[None]]
+
+
+async def _execute_prospecting_pipeline(
+    *,
     payload: ProspectingSearchRequest,
-    db: AsyncSession = Depends(get_db),
-    redis_service: RedisService = Depends(get_redis_service),
-    prospecting_service: ProspectingService = Depends(get_prospecting_service),
-    evolution_service: EvolutionService = Depends(get_evolution_service),
+    provider: str,
+    api_key: str,
+    existing_phones: set[str],
+    dismissed_phones: set[str],
+    prospecting_service: ProspectingService,
+    evolution_service: EvolutionService,
+    redis_service: RedisService,
+    on_progress: ProgressCallback | None = None,
 ) -> list[ProspectingCandidateOut]:
-    conn = await get_or_create_connection_settings(db)
-    existing_result = await db.execute(select(Lead.phone))
-    existing_phones: set[str] = set()
-    for row in existing_result.all():
-        existing_phones.update(brazil_phone_variants(row[0]))
-
-    dismissed_result = await db.execute(select(DismissedProspect.phone))
-    dismissed_phones: set[str] = set()
-    for row in dismissed_result.all():
-        dismissed_phones.update(brazil_phone_variants(row[0]))
+    if on_progress:
+        await on_progress(
+            12,
+            'search',
+            f'Extraindo empresas de "{payload.niche}" em {payload.city}...',
+        )
 
     candidates = await prospecting_service.search(
         city=payload.city,
         niche=payload.niche,
         limit=payload.limit,
-        provider=conn.search_provider,
-        api_key=conn.search_api_key,
+        provider=provider,
+        api_key=api_key,
         existing_phones=existing_phones,
         dismissed_phones=dismissed_phones,
         only_hot=payload.only_hot,
     )
 
     if candidates:
+        if on_progress:
+            await on_progress(
+                48,
+                'whatsapp',
+                f'Verificando WhatsApp ativo para {len(candidates)} empresas...',
+            )
         wa_map = await evolution_service.check_whatsapp_numbers(
             [c.phone for c in candidates]
         )
@@ -71,7 +89,16 @@ async def search_prospects(
             c.has_whatsapp = any(matched) if matched else True
 
         if payload.audit_websites:
+            if on_progress:
+                await on_progress(
+                    68,
+                    'audit',
+                    'Auditando sites (velocidade, HTTPS e disponibilidade)...',
+                )
             await audit_candidates_websites(candidates)
+
+        if on_progress:
+            await on_progress(86, 'scoring', 'Calculando score de conversão e ranqueando...')
 
         candidates = score_and_rank_candidates(candidates)
 
@@ -104,6 +131,151 @@ async def search_prospects(
         await redis_service.increment_daily_stat('extracted', len(candidates))
 
     return candidates
+
+
+async def _load_existing_and_dismissed_phones(
+    db: AsyncSession,
+) -> tuple[set[str], set[str]]:
+    existing_result = await db.execute(select(Lead.phone))
+    existing_phones: set[str] = set()
+    for row in existing_result.all():
+        existing_phones.update(brazil_phone_variants(row[0]))
+
+    dismissed_result = await db.execute(select(DismissedProspect.phone))
+    dismissed_phones: set[str] = set()
+    for row in dismissed_result.all():
+        dismissed_phones.update(brazil_phone_variants(row[0]))
+    return existing_phones, dismissed_phones
+
+
+@router.post('/search', response_model=list[ProspectingCandidateOut])
+async def search_prospects(
+    payload: ProspectingSearchRequest,
+    db: AsyncSession = Depends(get_db),
+    redis_service: RedisService = Depends(get_redis_service),
+    prospecting_service: ProspectingService = Depends(get_prospecting_service),
+    evolution_service: EvolutionService = Depends(get_evolution_service),
+) -> list[ProspectingCandidateOut]:
+    conn = await get_or_create_connection_settings(db)
+    existing_phones, dismissed_phones = await _load_existing_and_dismissed_phones(db)
+    return await _execute_prospecting_pipeline(
+        payload=payload,
+        provider=conn.search_provider,
+        api_key=conn.search_api_key,
+        existing_phones=existing_phones,
+        dismissed_phones=dismissed_phones,
+        prospecting_service=prospecting_service,
+        evolution_service=evolution_service,
+        redis_service=redis_service,
+    )
+
+
+@router.post(
+    '/jobs',
+    response_model=ProspectingJobOut,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+async def create_prospecting_job(
+    payload: ProspectingSearchRequest,
+    db: AsyncSession = Depends(get_db),
+    redis_service: RedisService = Depends(get_redis_service),
+    prospecting_service: ProspectingService = Depends(get_prospecting_service),
+    evolution_service: EvolutionService = Depends(get_evolution_service),
+) -> ProspectingJobOut:
+    """Start an asynchronous prospecting job with real-time progress tracked in Redis."""
+    conn = await get_or_create_connection_settings(db)
+    existing_phones, dismissed_phones = await _load_existing_and_dismissed_phones(db)
+
+    job_id = str(uuid.uuid4())
+    initial = ProspectingJobOut(
+        job_id=job_id,
+        status='running',
+        progress=5,
+        step='queued',
+        message=f'Iniciando garimpo de "{payload.niche}" em {payload.city}...',
+    )
+    await redis_service.set_prospecting_job(job_id, initial.model_dump())
+
+    provider = conn.search_provider
+    api_key = conn.search_api_key
+
+    async def _runner() -> None:
+        async def _update(progress: int, step: str, message: str) -> None:
+            state = ProspectingJobOut(
+                job_id=job_id,
+                status='running',
+                progress=progress,
+                step=step,
+                message=message,
+            )
+            await redis_service.set_prospecting_job(job_id, state.model_dump())
+            await redis_service.publish_event(
+                'prospecting_progress',
+                {'job_id': job_id, 'progress': progress, 'step': step, 'message': message},
+            )
+
+        try:
+            candidates = await _execute_prospecting_pipeline(
+                payload=payload,
+                provider=provider,
+                api_key=api_key,
+                existing_phones=existing_phones,
+                dismissed_phones=dismissed_phones,
+                prospecting_service=prospecting_service,
+                evolution_service=evolution_service,
+                redis_service=redis_service,
+                on_progress=_update,
+            )
+            done = ProspectingJobOut(
+                job_id=job_id,
+                status='completed',
+                progress=100,
+                step='done',
+                message=f'{len(candidates)} oportunidades encontradas.',
+                total_found=len(candidates),
+                results=candidates,
+            )
+            await redis_service.set_prospecting_job(job_id, done.model_dump())
+            await redis_service.publish_event(
+                'prospecting_completed',
+                {'job_id': job_id, 'total_found': len(candidates)},
+            )
+        except Exception as exc:
+            logger.exception(
+                'Erro ao executar job de prospecção',
+                extra={'event': 'prospecting_job_failed', 'job_id': job_id},
+            )
+            failed = ProspectingJobOut(
+                job_id=job_id,
+                status='failed',
+                progress=100,
+                step='error',
+                message='Falha ao concluir a prospecção.',
+                error=str(exc),
+            )
+            await redis_service.set_prospecting_job(job_id, failed.model_dump())
+            await redis_service.publish_event(
+                'prospecting_failed', {'job_id': job_id, 'error': str(exc)}
+            )
+
+    task = asyncio.create_task(_runner())
+    _ACTIVE_JOBS.add(task)
+    task.add_done_callback(_ACTIVE_JOBS.discard)
+    return initial
+
+
+@router.get('/jobs/{job_id}', response_model=ProspectingJobOut)
+async def get_prospecting_job(
+    job_id: str,
+    redis_service: RedisService = Depends(get_redis_service),
+) -> ProspectingJobOut:
+    data = await redis_service.get_prospecting_job(job_id)
+    if data is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail='Job de prospecção não encontrado ou expirado.',
+        )
+    return ProspectingJobOut.model_validate(data)
 
 
 @router.get('/blacklist', response_model=list[DismissedProspectOut])
@@ -204,6 +376,11 @@ async def enqueue_prospects(
 
     for lead_id in created_ids:
         await redis_service.enqueue_lead(lead_id)
+
+    if created_ids:
+        await redis_service.publish_event(
+            'leads_enqueued', {'count': len(created_ids), 'lead_ids': created_ids}
+        )
 
     return BatchQueueResponse(
         enqueued_count=len(created_ids),

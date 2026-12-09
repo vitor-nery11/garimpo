@@ -1,26 +1,42 @@
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+import logging
+
 import httpx
 
 from app.core.config import get_settings
 from app.schemas.settings import WhatsAppStatusOut
 
+logger = logging.getLogger('garimpo.evolution')
+
 
 class EvolutionService:
-    """Async HTTPX client for Evolution API v2 (QR Code, WhatsApp number check, and messaging)."""
+    """Async HTTPX client for Evolution API v2 with shared HTTP connection pooling."""
 
-    def __init__(self) -> None:
+    def __init__(self, http_client: httpx.AsyncClient | None = None) -> None:
         settings = get_settings()
         self.base_url = settings.evolution_api_url.rstrip('/')
         self.api_key = settings.evolution_api_key
         self.instance = settings.evolution_instance_name
+        self.webhook_secret = (settings.evolution_webhook_secret or '').strip()
+        self._shared_client = http_client
 
     def _headers(self) -> dict[str, str]:
         return {'apikey': self.api_key, 'Content-Type': 'application/json'}
 
+    @asynccontextmanager
+    async def _client(self, timeout: float = 15.0) -> AsyncIterator[httpx.AsyncClient]:
+        if self._shared_client is not None:
+            yield self._shared_client
+            return
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            yield client
+
     async def get_connection_state(self) -> WhatsAppStatusOut:
         url = f'{self.base_url}/instance/connectionState/{self.instance}'
         try:
-            async with httpx.AsyncClient(timeout=8.0) as client:
-                resp = await client.get(url, headers=self._headers())
+            async with self._client(timeout=8.0) as client:
+                resp = await client.get(url, headers=self._headers(), timeout=8.0)
                 if resp.status_code == 200:
                     data = resp.json()
                     state = data.get('instance', {}).get('state', 'close')
@@ -31,6 +47,7 @@ class EvolutionService:
                                 f'{self.base_url}/instance/fetchInstances',
                                 headers=self._headers(),
                                 params={'instanceName': self.instance},
+                                timeout=8.0,
                             )
                             if info_resp.status_code == 200:
                                 items = info_resp.json()
@@ -52,8 +69,11 @@ class EvolutionService:
                         state='not_created',
                         instance_name=self.instance,
                     )
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning(
+                'Falha ao consultar status do WhatsApp na Evolution API',
+                extra={'event': 'evolution_status_error', 'error': str(exc)},
+            )
         return WhatsAppStatusOut(
             connected=False,
             state='unreachable',
@@ -65,7 +85,7 @@ class EvolutionService:
         create_url = f'{self.base_url}/instance/create'
         connect_url = f'{self.base_url}/instance/connect/{self.instance}'
         try:
-            async with httpx.AsyncClient(timeout=12.0) as client:
+            async with self._client(timeout=12.0) as client:
                 await client.post(
                     create_url,
                     headers=self._headers(),
@@ -74,8 +94,9 @@ class EvolutionService:
                         'integration': 'WHATSAPP-BAILEYS',
                         'qrcode': True,
                     },
+                    timeout=12.0,
                 )
-                resp = await client.get(connect_url, headers=self._headers())
+                resp = await client.get(connect_url, headers=self._headers(), timeout=12.0)
                 resp.raise_for_status()
                 data = resp.json()
                 return WhatsAppStatusOut(
@@ -84,7 +105,11 @@ class EvolutionService:
                     instance_name=self.instance,
                     qr_code_base64=data.get('base64') or data.get('code'),
                 )
-        except Exception:
+        except Exception as exc:
+            logger.warning(
+                'Falha ao gerar QR Code na Evolution API',
+                extra={'event': 'evolution_qr_error', 'error': str(exc)},
+            )
             return WhatsAppStatusOut(
                 connected=False,
                 state='error',
@@ -94,8 +119,8 @@ class EvolutionService:
     async def logout_instance(self) -> bool:
         url = f'{self.base_url}/instance/logout/{self.instance}'
         try:
-            async with httpx.AsyncClient(timeout=8.0) as client:
-                resp = await client.delete(url, headers=self._headers())
+            async with self._client(timeout=8.0) as client:
+                resp = await client.delete(url, headers=self._headers(), timeout=8.0)
                 return resp.status_code in (200, 204)
         except Exception:
             return False
@@ -106,9 +131,12 @@ class EvolutionService:
             return {}
         url = f'{self.base_url}/chat/whatsappNumbers/{self.instance}'
         try:
-            async with httpx.AsyncClient(timeout=12.0) as client:
+            async with self._client(timeout=12.0) as client:
                 resp = await client.post(
-                    url, headers=self._headers(), json={'numbers': phones}
+                    url,
+                    headers=self._headers(),
+                    json={'numbers': phones},
+                    timeout=12.0,
                 )
                 if resp.status_code == 200:
                     data = resp.json()
@@ -124,8 +152,11 @@ class EvolutionService:
                         if jid:
                             result[jid] = exists
                     return result
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning(
+                'Falha ao validar números no WhatsApp',
+                extra={'event': 'evolution_check_numbers_error', 'error': str(exc)},
+            )
         return {phone: True for phone in phones}
 
     async def send_text_message(self, phone: str, text: str) -> bool:
@@ -133,10 +164,26 @@ class EvolutionService:
         url = f'{self.base_url}/message/sendText/{self.instance}'
         payload = {'number': phone, 'text': text, 'delay': 1200}
         try:
-            async with httpx.AsyncClient(timeout=15.0) as client:
-                resp = await client.post(url, headers=self._headers(), json=payload)
-                return resp.status_code in (200, 201)
-        except Exception:
+            async with self._client(timeout=15.0) as client:
+                resp = await client.post(
+                    url, headers=self._headers(), json=payload, timeout=15.0
+                )
+                if resp.status_code in (200, 201):
+                    return True
+                logger.warning(
+                    'Evolution API recusou envio de mensagem',
+                    extra={
+                        'event': 'evolution_send_rejected',
+                        'status_code': resp.status_code,
+                        'phone': phone,
+                    },
+                )
+                return False
+        except Exception as exc:
+            logger.warning(
+                'Erro de rede ao enviar mensagem na Evolution API',
+                extra={'event': 'evolution_send_error', 'phone': phone, 'error': str(exc)},
+            )
             return False
 
     async def send_hot_lead_alert(
@@ -193,18 +240,21 @@ class EvolutionService:
     ) -> bool:
         """Ensure Evolution API instance forwards inbound WhatsApp messages to FastAPI."""
         url = f'{self.base_url}/webhook/set/{self.instance}'
-        payload = {
-            'webhook': {
-                'enabled': True,
-                'url': webhook_url,
-                'webhookByEvents': False,
-                'webhookBase64': False,
-                'events': ['MESSAGES_UPSERT'],
-            }
+        webhook_cfg: dict[str, object] = {
+            'enabled': True,
+            'url': webhook_url,
+            'webhookByEvents': False,
+            'webhookBase64': False,
+            'events': ['MESSAGES_UPSERT'],
         }
+        if self.webhook_secret:
+            webhook_cfg['headers'] = {'x-webhook-secret': self.webhook_secret}
+        payload = {'webhook': webhook_cfg}
         try:
-            async with httpx.AsyncClient(timeout=8.0) as client:
-                resp = await client.post(url, headers=self._headers(), json=payload)
+            async with self._client(timeout=8.0) as client:
+                resp = await client.post(
+                    url, headers=self._headers(), json=payload, timeout=8.0
+                )
                 return resp.status_code in (200, 201)
         except Exception:
             return False
@@ -217,12 +267,13 @@ class EvolutionService:
         max_pages = max(1, (limit + page_size - 1) // page_size)
 
         try:
-            async with httpx.AsyncClient(timeout=15.0) as client:
+            async with self._client(timeout=15.0) as client:
                 for page in range(1, max_pages + 1):
                     resp = await client.post(
                         url,
                         headers=self._headers(),
                         json={'limit': page_size, 'page': page},
+                        timeout=15.0,
                     )
                     if resp.status_code != 200:
                         break

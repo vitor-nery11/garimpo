@@ -14,16 +14,17 @@ import {
   MapPin,
   MessageCircle,
   MessageCircleOff,
-  RotateCcw,
   Search,
   Send,
   Smartphone,
-  Snowflake,
   Star,
-  ThermometerSun,
-  X,
 } from 'lucide-react';
 import { DiagnosticBadge } from '../components/DiagnosticBadge';
+import { BlacklistModal } from '../components/prospecting/BlacklistModal';
+import {
+  FilterTab,
+  TemperatureScoreBadge,
+} from '../components/prospecting/ProspectingBadges';
 import { useGarimpo } from '../context/GarimpoContext';
 import type {
   LeadTemperature,
@@ -89,6 +90,7 @@ export function ProspectingPage() {
   const {
     searchResults,
     isSearching,
+    searchProgress,
     searchHistory,
     clearSearchHistory,
     blacklist,
@@ -256,6 +258,23 @@ export function ProspectingPage() {
         onSubmit={handleSubmit}
         className="rounded-lg bg-[#202020] border border-[#2C2C2C] p-4 space-y-3.5"
       >
+        {isSearching && searchProgress && (
+          <div className="rounded-md bg-[#191919] border border-[#2F2F2F] px-3.5 py-2.5 space-y-1.5">
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <span className="inline-flex items-center gap-2 text-[#EFEFEF] font-medium">
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-[#F2A36B]" />
+                {searchProgress.message || 'Processando prospecção...'}
+              </span>
+              <span className="font-mono text-[#9B9A97]">{searchProgress.progress}%</span>
+            </div>
+            <div className="h-1.5 w-full rounded-full bg-[#2B2B2B] overflow-hidden">
+              <div
+                className="h-full rounded-full bg-[#F2A36B] transition-all duration-300"
+                style={{ width: `${Math.max(6, Math.min(100, searchProgress.progress))}%` }}
+              />
+            </div>
+          </div>
+        )}
         <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
           <div className="md:col-span-4 space-y-1">
             <label className="block text-xs text-[#9B9A97]">Cidade / Bairro</label>
@@ -808,152 +827,13 @@ export function ProspectingPage() {
       </div>
 
       {/* Blacklist Modal */}
-      {blacklistModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
-          <div className="w-full max-w-lg rounded-lg bg-[#202020] border border-[#333333] shadow-2xl shadow-black/60 flex flex-col max-h-[80vh] overflow-hidden">
-            <div className="px-4 py-3 border-b border-[#2B2B2B] flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2">
-                <Ban className="w-4 h-4 text-[#F19A96]" />
-                <div>
-                  <h3 className="text-sm font-semibold text-[#EFEFEF]">
-                    Empresas descartadas ({blacklist.length})
-                  </h3>
-                  <p className="text-xs text-[#8A8985]">
-                    Estas empresas são ignoradas automaticamente nas próximas buscas.
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setBlacklistModalOpen(false)}
-                className="p-1 rounded-md text-[#8A8985] hover:text-[#EFEFEF] hover:bg-white/[0.06] cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="flex-1 overflow-y-auto divide-y divide-[#282828] bg-[#191919]">
-              {blacklist.length === 0 ? (
-                <div className="p-8 text-center text-xs text-[#7F7E7A]">
-                  Nenhuma empresa descartada ainda. Use o ícone{' '}
-                  <Ban className="w-3 h-3 inline mx-0.5" /> em qualquer linha da tabela para
-                  ocultá-la permanentemente.
-                </div>
-              ) : (
-                blacklist.map((item) => (
-                  <div
-                    key={item.id}
-                    className="px-4 py-2.5 flex items-center justify-between gap-3"
-                  >
-                    <div className="min-w-0">
-                      <div className="text-[13px] font-medium text-[#EFEFEF] truncate">
-                        {item.companyName}
-                      </div>
-                      <div className="text-[11px] font-mono text-[#7F7E7A]">
-                        {formatBrazilPhone(item.phone)}
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => void restoreBlacklisted(item.id)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-white/[0.06] hover:bg-white/[0.11] text-[11px] text-[#DFDFDD] transition-colors cursor-pointer shrink-0"
-                    >
-                      <RotateCcw className="w-3 h-3" />
-                      Restaurar
-                    </button>
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
-        </div>
-      )}
+      <BlacklistModal
+        open={blacklistModalOpen}
+        blacklist={blacklist}
+        formatPhone={formatBrazilPhone}
+        onRestore={restoreBlacklisted}
+        onClose={() => setBlacklistModalOpen(false)}
+      />
     </div>
-  );
-}
-
-function TemperatureScoreBadge({
-  score,
-  temperature,
-}: {
-  score: number;
-  temperature: LeadTemperature;
-}) {
-  const cfg =
-    temperature === 'quente'
-      ? {
-          pill: 'bg-[#3D281D] text-[#F2A36B]',
-          bar: 'bg-[#F2A36B]',
-          label: 'Quente',
-          Icon: Flame,
-        }
-      : temperature === 'morno'
-        ? {
-            pill: 'bg-[#392E1E] text-[#E9B96E]',
-            bar: 'bg-[#E9B96E]',
-            label: 'Morno',
-            Icon: ThermometerSun,
-          }
-        : {
-            pill: 'bg-[#1E2D3D] text-[#7BB5E8]',
-            bar: 'bg-[#7BB5E8]',
-            label: 'Frio',
-            Icon: Snowflake,
-          };
-
-  const Icon = cfg.Icon;
-
-  return (
-    <div className="space-y-1.5 w-24">
-      <div className="flex items-center justify-between gap-1">
-        <span
-          className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] font-medium leading-none ${cfg.pill}`}
-        >
-          <Icon className="w-3 h-3" />
-          {cfg.label}
-        </span>
-        <span className="font-mono text-xs font-medium text-[#EFEFEF]">{score}</span>
-      </div>
-      <div className="h-1 w-full rounded-full bg-[#2B2B2B] overflow-hidden">
-        <div
-          className={`h-full rounded-full ${cfg.bar}`}
-          style={{ width: `${Math.max(4, Math.min(100, score))}%` }}
-        />
-      </div>
-    </div>
-  );
-}
-
-function FilterTab({
-  active,
-  onClick,
-  label,
-  count,
-  dot,
-  subtle = false,
-}: {
-  active: boolean;
-  onClick: () => void;
-  label: string;
-  count: number;
-  dot?: string;
-  subtle?: boolean;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs transition-colors cursor-pointer ${
-        active
-          ? 'bg-white/[0.09] text-[#EFEFEF] font-medium'
-          : subtle
-            ? 'text-[#7F7E7A] hover:text-[#DFDFDD] hover:bg-white/[0.04]'
-            : 'text-[#9B9A97] hover:text-[#EFEFEF] hover:bg-white/[0.04]'
-      }`}
-    >
-      {dot && <span className={`w-1.5 h-1.5 rounded-full ${dot}`} />}
-      <span>{label}</span>
-      <span className="text-[11px] text-[#6F6E69] font-mono">{count}</span>
-    </button>
   );
 }

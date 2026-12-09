@@ -1,16 +1,16 @@
 import asyncio
 import logging
 import random
-import re
 import time
 from datetime import datetime, timezone
-from urllib.parse import urlparse
 
+import httpx
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import selectinload
 
 from app.core.config import get_settings
+from app.core.logging import configure_logging
 from app.db.session import AsyncSessionLocal
 from app.models.lead import Lead, Message
 from app.services.ai_sdr_service import AiSdrService
@@ -21,261 +21,40 @@ from app.services.defaults import (
 )
 from app.services.evolution_service import EvolutionService
 from app.services.redis_service import RedisService
-
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s [%(levelname)s] %(name)s: %(message)s',
+from app.worker.reconciler import reconcile_queued_leads
+from app.worker.templates import (
+    MASCULINE_PREFIXES,
+    ORG_KEYWORDS,
+    PERSONAL_PREFIXES,
+    SOLO_ROLE_SUFFIX_RE,
+    article_for_company,
+    choose_first_message,
+    clean_city_name,
+    clean_company_name,
+    is_personal_professional_name,
+    render_first_message,
 )
+
+__all__ = [
+    'MASCULINE_PREFIXES',
+    'ORG_KEYWORDS',
+    'PERSONAL_PREFIXES',
+    'SOLO_ROLE_SUFFIX_RE',
+    'article_for_company',
+    'choose_first_message',
+    'clean_city_name',
+    'clean_company_name',
+    'is_personal_professional_name',
+    'render_first_message',
+    'reconcile_queued_leads',
+    'process_one_dispatch',
+    'process_ready_debounces',
+    'dispatch_loop',
+    'debounce_loop',
+    'run_worker',
+]
+
 logger = logging.getLogger('garimpo.worker')
-
-
-PERSONAL_PREFIXES = ('dr ', 'dra ', 'dr.', 'dra.')
-ORG_KEYWORDS = (
-    'advocacia',
-    'advogados',
-    'escritório',
-    'escritorio',
-    'associados',
-    'sociedade',
-    'clínica',
-    'clinica',
-    'oficina',
-    'imobiliária',
-    'imobiliaria',
-    'instituto',
-    'centro',
-    'estúdio',
-    'estudio',
-    'studio',
-    'grupo',
-    'consultoria',
-    'contabilidade',
-    'barbearia',
-    'odonto',
-)
-
-
-MASCULINE_PREFIXES = (
-    'escritório',
-    'escritorio',
-    'instituto',
-    'centro',
-    'grupo',
-    'estúdio',
-    'estudio',
-    'studio',
-    'consultório',
-    'consultorio',
-    'laboratório',
-    'laboratorio',
-    'ateliê',
-    'atelie',
-    'dr ',
-    'dr.',
-)
-
-SOLO_ROLE_SUFFIX_RE = re.compile(
-    r'\s+(?:advogad[oa]|dr\.?|dra\.?)(?:\s+(?:trabalhista|criminalista|previdenci[áa]ri[oa]|'
-    r'imobili[áa]ri[oa]|c[íi]vel|tributarista|familiar|especialista.*))?$',
-    re.IGNORECASE,
-)
-
-
-def article_for_company(name: str) -> str:
-    """Return Portuguese definite article ('o' or 'a') matching the company name."""
-    low = (name or '').strip().lower()
-    if any(low.startswith(prefix) for prefix in MASCULINE_PREFIXES):
-        return 'o'
-    return 'a'
-
-
-def clean_city_name(city: str) -> str:
-    """Strip trailing Brazilian state codes like ', BA' or ' - SP' for natural WhatsApp phrasing."""
-    cleaned = (city or '').strip()
-    cleaned = re.sub(r'\s*[,\-/]\s*[A-Za-z]{2}$', '', cleaned)
-    return cleaned.strip() or (city or '').strip()
-
-
-def _normalize_caps(name: str) -> str:
-    """Convert SHOUTING ALL-CAPS company names to clean Title Case while keeping short acronyms."""
-    letters = [c for c in name if c.isalpha()]
-    if not letters:
-        return name
-    upper_ratio = sum(1 for c in letters if c.isupper()) / len(letters)
-    if upper_ratio < 0.85 or len(letters) < 6:
-        return name
-
-    small_words = {'e', 'de', 'da', 'do', 'das', 'dos', 'em', 'para', 'com'}
-    result_words: list[str] = []
-    for idx, word in enumerate(name.split()):
-        low = word.lower()
-        if idx > 0 and low in small_words:
-            result_words.append(low)
-        elif len(word) <= 2 and word.isupper():
-            result_words.append(word)
-        else:
-            result_words.append(word.capitalize())
-    return ' '.join(result_words)
-
-
-def clean_company_name(company_name: str, city: str = '') -> str:
-    """Clean verbose Google Maps SEO titles so messages sound written by a real human."""
-    name = (company_name or '').strip()
-    if not name:
-        return ''
-
-    # Remove parenthetical tags like "(previdenciário)"
-    name = re.sub(r'\s*\([^)]*\)\s*', ' ', name).strip()
-
-    # Keep the primary business name before '|' or ' - ' descriptive suffixes
-    for sep in (' | ', '|', ' - ', ' – ', ' — '):
-        if sep in name:
-            head = name.split(sep, 1)[0].strip()
-            if len(head) >= 4:
-                name = head
-
-    # Remove trailing solo-practitioner role titles (e.g. "Marcus Portugal Advogado Trabalhista" -> "Marcus Portugal")
-    if not any(k in name.lower() for k in ORG_KEYWORDS):
-        stripped_role = SOLO_ROLE_SUFFIX_RE.sub('', name).strip(' -|,')
-        if len(stripped_role.split()) >= 2:
-            name = stripped_role
-
-    # Remove trailing city name repetition (e.g. "Habib Advocacia Ilhéus" -> "Habib Advocacia")
-    short_city = clean_city_name(city)
-    if short_city and len(name) > len(short_city) + 4:
-        pattern = re.compile(rf'(?:\s+em)?\s+{re.escape(short_city)}$', re.IGNORECASE)
-        candidate = pattern.sub('', name).strip(' -|,')
-        if len(candidate) >= 4:
-            name = candidate
-
-    name = re.sub(r'\s{2,}', ' ', name).strip()
-    return _normalize_caps(name)
-
-
-def is_personal_professional_name(name: str) -> bool:
-    low = (name or '').strip().lower()
-    if any(low.startswith(p) for p in PERSONAL_PREFIXES):
-        return True
-    if ('advogado' in low or 'advogada' in low) and not any(k in low for k in ORG_KEYWORDS):
-        return True
-    return False
-
-
-def render_first_message(template_text: str, lead: Lead) -> str:
-    short_city = clean_city_name(lead.city)
-    short_name = clean_company_name(lead.company_name, short_city)
-    art = article_for_company(short_name)
-    text = (
-        template_text.replace('{nome_empresa}', short_name)
-        .replace('{cidade}', short_city)
-        .replace('{nicho}', lead.niche)
-    )
-    # Fix feminine article before masculine nouns ("Vi a Escritório..." -> "Vi o Escritório...")
-    if art == 'o':
-        text = text.replace(f'Vi a {short_name}', f'Vi o {short_name}')
-        text = text.replace(f'da {short_name}', f'do {short_name}')
-    # Soften awkward "pessoal da Dra..." / "equipe da Dr..." for solo practitioners
-    if is_personal_professional_name(lead.company_name):
-        text = re.sub(r'\b(pessoal|equipe)\s+d[aeo]\s+', '', text, flags=re.IGNORECASE)
-    # Fix awkward "agenda de Escritório de Advocacia"
-    text = re.sub(r'agenda de Escritório de Advocacia', 'agenda do escritório', text, flags=re.IGNORECASE)
-    return text
-
-
-def choose_first_message(
-    lead: Lead, templates: list[dict[str, str]], sent_today: int
-) -> str:
-    """Pick a factually accurate opening message based on diagnostic, website, and rating."""
-    short_city = clean_city_name(lead.city)
-    short_name = clean_company_name(lead.company_name, short_city)
-    has_good_rating = lead.rating is not None and lead.rating >= 4.5
-    is_solo = is_personal_professional_name(lead.company_name)
-    art = article_for_company(short_name)
-    prep_de = 'de' if is_solo else ('do' if art == 'o' else 'da')
-    greeting = f'Olá, {short_name}! Tudo bem?' if is_solo else f'Olá! Tudo bem? Vi {art} {short_name} aqui em {short_city}'
-
-    # 1. Businesses with an existing website — honest Fechamento Invertido opening (never falsely claim site is down)
-    if lead.diagnostic == 'possui_site':
-        host = ''
-        if lead.website_url:
-            parsed = urlparse(lead.website_url)
-            host = parsed.netloc.removeprefix('www.')
-        site_ref = f' ({host})' if host else ''
-        variations = [
-            (
-                f'Olá! Tudo bem? Vi o perfil {prep_de} {short_name} aqui em {short_city} no Google e '
-                f'dei uma olhada no site{site_ref}. Hoje vocês sentem que o site já traz clientes novos '
-                f'direto pro WhatsApp ou a maioria ainda chega por indicação e pelo Maps?'
-            ),
-            (
-                f'Olá! Estava pesquisando opções em {short_city}, vi o perfil {prep_de} {short_name} no Google '
-                f'e abri o site{site_ref}. Pergunta rápida sem compromisso: hoje o site já gera pedidos '
-                f'de orçamento no WhatsApp com frequência ou vocês dependem mais de indicação?'
-            ),
-        ]
-        return variations[sent_today % len(variations)]
-
-    # Helper to classify user-defined templates so we never send factually wrong claims
-    def _mentions_instagram(content: str) -> bool:
-        low = content.lower()
-        return any(tok in low for tok in ('instagram', 'link externo', 'linktree'))
-
-    def _mentions_no_site(content: str) -> bool:
-        low = content.lower()
-        return any(tok in low for tok in ('sem site', 'sem um site'))
-
-    def _praises_rating(content: str) -> bool:
-        low = content.lower()
-        return any(tok in low for tok in ('avaliaç', 'nota excelente', 'ótima nota', 'ótimas'))
-
-    # 2. Businesses with Instagram / Linktree / Free site
-    if lead.diagnostic == 'so_instagram':
-        matching = [t for t in templates if _mentions_instagram(t.get('content', ''))]
-        if matching:
-            chosen = matching[sent_today % len(matching)]
-            return render_first_message(chosen.get('content', ''), lead)
-
-    # 3. Businesses with NO website at all (sem_site)
-    if lead.diagnostic == 'sem_site':
-        matching = [
-            t
-            for t in templates
-            if not _mentions_instagram(t.get('content', ''))
-            and (has_good_rating or not _praises_rating(t.get('content', '')))
-        ]
-        if matching:
-            chosen = matching[sent_today % len(matching)]
-            return render_first_message(chosen.get('content', ''), lead)
-
-        # Clean factual fallback when rating is absent or < 4.5 (never fabricate praise!)
-        if not has_good_rating:
-            fallbacks = [
-                (
-                    f'{greeting} no Google e notei que o perfil ainda está sem um site oficial '
-                    f'vinculado. Hoje a maioria dos clientes chega por indicação e redes sociais mesmo?'
-                    if not is_solo
-                    else f'{greeting} Encontrei seu perfil aqui em {short_city} no Google e notei que ainda '
-                    f'está sem site oficial vinculado. Hoje a maioria dos clientes chega por indicação mesmo?'
-                ),
-                (
-                    f'Olá! Vi {art} {short_name} no Google Maps aqui em {short_city} e notei que ainda '
-                    f'não têm um site próprio ligado ao perfil. Pergunta rápida sem compromisso: hoje vocês '
-                    f'têm interesse em atrair mais pedidos vindos do Google ou a agenda já está no limite?'
-                    if not is_solo
-                    else f'{greeting} Vi seu perfil no Google Maps aqui em {short_city} e notei que ainda '
-                    f'está sem site próprio vinculado. Pergunta rápida sem compromisso: hoje você tem interesse '
-                    f'em atrair mais contatos vindos do Google ou a agenda já está no limite?'
-                ),
-            ]
-            return fallbacks[sent_today % len(fallbacks)]
-
-    # Default fallback to user templates
-    non_contradictory = [
-        t for t in templates if not (lead.diagnostic == 'so_instagram' and _mentions_no_site(t.get('content', '')))
-    ]
-    pool = non_contradictory or templates
-    chosen = pool[sent_today % len(pool)]
-    return render_first_message(chosen.get('content', ''), lead)
 
 
 async def process_one_dispatch(
@@ -285,7 +64,7 @@ async def process_one_dispatch(
     evolution_service: EvolutionService,
     tz_name: str = 'America/Sao_Paulo',
 ) -> int:
-    """Process at most 1 queued lead and return the anti-ban delay in seconds (0 if idle)."""
+    """Process at most 1 queued lead and return the anti-ban delay in seconds."""
     if not await redis_service.is_worker_running():
         return 5
 
@@ -298,7 +77,11 @@ async def process_one_dispatch(
 
         sent_today = await redis_service.get_daily_stat('sent')
         if sent_today >= brain.max_daily_messages:
-            logger.info('Limite diário de disparos atingido (%s).', brain.max_daily_messages)
+            logger.info(
+                'Limite diário de disparos atingido (%s).',
+                brain.max_daily_messages,
+                extra={'event': 'daily_limit_reached', 'limit': brain.max_daily_messages},
+            )
             return 60
 
         lead_id = await redis_service.dequeue_lead()
@@ -313,7 +96,12 @@ async def process_one_dispatch(
         try:
             result = await db.execute(select(Lead).where(Lead.id == lead_id))
             lead = result.scalar_one_or_none()
-            if lead is None or lead.stage != 'na_fila' or not lead.ai_active:
+            if (
+                lead is None
+                or lead.stage != 'na_fila'
+                or not lead.ai_active
+                or lead.dispatch_error is not None
+            ):
                 return 1
 
             templates = brain.templates or []
@@ -325,22 +113,45 @@ async def process_one_dispatch(
             await redis_service.mark_outgoing_message(lead.id, text)
             sent_ok = await evolution_service.send_text_message(lead.phone, text)
             if not sent_ok:
+                await redis_service.increment_daily_stat('evolution_errors', 1)
                 retry_key = f'garimpo:dispatch:retries:{lead.id}'
                 retries = int(await redis_service.client.incr(retry_key))
                 await redis_service.client.expire(retry_key, 600)
+                lead.dispatch_attempts = retries
+
                 if retries <= 3:
+                    await db.commit()
                     logger.warning(
                         'Falha ao enviar 1ª mensagem via Evolution API para %s (%s) (tentativa %s/3). Re-enfileirando.',
                         lead.company_name,
                         lead.phone,
                         retries,
+                        extra={
+                            'event': 'dispatch_retry',
+                            'lead_id': lead.id,
+                            'attempt': retries,
+                        },
                     )
                     await redis_service.enqueue_lead(lead.id)
                     return 15
+
+                lead.dispatch_error = (
+                    'Falha após 3 tentativas na Evolution API (número inválido ou WhatsApp desconectado).'
+                )
+                await db.commit()
+                await redis_service.publish_event(
+                    'dispatch_failed',
+                    {
+                        'lead_id': lead.id,
+                        'company_name': lead.company_name,
+                        'error': lead.dispatch_error,
+                    },
+                )
                 logger.error(
-                    'Falha ao enviar 1ª mensagem 3x para %s (%s). Mantendo em na_fila sem gravar envio falso.',
+                    'Falha ao enviar 1ª mensagem 3x para %s (%s). Movido para erro de disparo (DLQ).',
                     lead.company_name,
                     lead.phone,
+                    extra={'event': 'dispatch_dlq', 'lead_id': lead.id},
                 )
                 return 10
 
@@ -349,6 +160,8 @@ async def process_one_dispatch(
             now = datetime.now(timezone.utc)
             db.add(Message(lead_id=lead.id, sender='ai', text=text, created_at=now))
             lead.stage = 'abordado'
+            lead.dispatch_error = None
+            lead.dispatch_attempts = 0
             lead.last_message_at = now
             await db.commit()
 
@@ -358,11 +171,16 @@ async def process_one_dispatch(
             max_s = max(min_s, brain.max_interval_sec)
             delay = random.randint(min_s, max_s)
             await redis_service.set_next_dispatch_at(time.time() + delay)
+            await redis_service.publish_event(
+                'lead_dispatched',
+                {'lead_id': lead.id, 'next_dispatch_seconds': delay},
+            )
             logger.info(
                 '1ª mensagem disparada para %s (%s). Próximo disparo em %ss.',
                 lead.company_name,
                 lead.phone,
                 delay,
+                extra={'event': 'lead_dispatched', 'lead_id': lead.id, 'delay': delay},
             )
             return delay
         finally:
@@ -376,7 +194,7 @@ async def process_ready_debounces(
     evolution_service: EvolutionService,
     ai_service: AiSdrService,
 ) -> int:
-    """Process all leads whose ~10s inbound message debounce window has expired."""
+    """Process all leads whose inbound message debounce window has expired."""
     ready_ids = await redis_service.get_ready_debounce_lead_ids()
     if not ready_ids:
         return 0
@@ -414,6 +232,7 @@ async def process_ready_debounces(
                         api_key=conn.ai_api_key,
                     )
                 except Exception as exc:
+                    await redis_service.increment_daily_stat('ai_errors', 1)
                     retry_key = f'garimpo:debounce:retries:{lead_id}'
                     retries = int(await redis_service.client.incr(retry_key))
                     await redis_service.client.expire(retry_key, 300)
@@ -423,6 +242,11 @@ async def process_ready_debounces(
                             lead.company_name,
                             retries,
                             exc,
+                            extra={
+                                'event': 'ai_eval_retry',
+                                'lead_id': lead.id,
+                                'attempt': retries,
+                            },
                         )
                         await redis_service.push_debounce_message(
                             lead_id, '\n'.join(buffered), debounce_seconds=15
@@ -432,18 +256,19 @@ async def process_ready_debounces(
                             'IA falhou 3x para %s (%s). Desistindo deste turno.',
                             lead.company_name,
                             exc,
+                            extra={'event': 'ai_eval_failed', 'lead_id': lead.id},
                         )
                     continue
 
                 await redis_service.client.delete(f'garimpo:debounce:retries:{lead_id}')
 
-                # Guard against stale replies: if the lead sent more fragments while the LLM
-                # was generating a response, abort this reply so the next debounce cycle
-                # answers the complete burst in a single coherent message.
-                if decision.action == 'reply' and await redis_service.has_pending_debounce(lead_id):
+                if decision.action == 'reply' and await redis_service.has_pending_debounce(
+                    lead_id
+                ):
                     logger.info(
                         'Novas mensagens chegaram para %s enquanto a IA gerava resposta; aguardando fim do bloco.',
                         lead.company_name,
+                        extra={'event': 'stale_reply_aborted', 'lead_id': lead.id},
                     )
                     continue
 
@@ -461,10 +286,15 @@ async def process_ready_debounces(
                         lead_phone=lead.phone,
                         summary=decision.handoff_summary or 'Lead pediu atendimento humano.',
                     )
+                    await redis_service.publish_event(
+                        'lead_handoff',
+                        {'lead_id': lead.id, 'company_name': lead.company_name},
+                    )
                     logger.info(
                         'Transbordo acionado pela IA para %s (%s).',
                         lead.company_name,
                         decision.reason,
+                        extra={'event': 'lead_handoff', 'lead_id': lead.id},
                     )
                 elif decision.action == 'wrong_channel':
                     alt_suffix = (
@@ -490,15 +320,21 @@ async def process_ready_debounces(
                         summary=summary_text,
                         alternative_channel=decision.alternative_channel,
                     )
+                    await redis_service.publish_event(
+                        'lead_wrong_channel',
+                        {'lead_id': lead.id, 'company_name': lead.company_name},
+                    )
                     logger.info(
                         'Alerta de canal restrito acionado pela IA para %s.',
                         lead.company_name,
+                        extra={'event': 'lead_wrong_channel', 'lead_id': lead.id},
                     )
                 elif decision.action == 'ignore':
                     logger.info(
-                        'Auto-resposta de ausência/fila detectada para %s (%s) — mantendo IA ativa e aguardando humano.',
+                        'Auto-resposta de ausência/fila detectada para %s (%s) — mantendo IA ativa.',
                         lead.company_name,
                         decision.reason,
+                        extra={'event': 'auto_reply_ignored', 'lead_id': lead.id},
                     )
                 elif decision.reply_text:
                     await redis_service.mark_outgoing_message(lead.id, decision.reply_text)
@@ -506,6 +342,7 @@ async def process_ready_debounces(
                         lead.phone, decision.reply_text
                     )
                     if not sent_ok:
+                        await redis_service.increment_daily_stat('evolution_errors', 1)
                         retry_key = f'garimpo:debounce:retries:{lead_id}'
                         retries = int(await redis_service.client.incr(retry_key))
                         await redis_service.client.expire(retry_key, 300)
@@ -514,6 +351,11 @@ async def process_ready_debounces(
                                 'Falha ao enviar resposta da IA via Evolution API para %s (tentativa %s/3). Reagendando em 15s.',
                                 lead.company_name,
                                 retries,
+                                extra={
+                                    'event': 'ai_send_retry',
+                                    'lead_id': lead.id,
+                                    'attempt': retries,
+                                },
                             )
                             await redis_service.push_debounce_message(
                                 lead_id, '\n'.join(buffered), debounce_seconds=15
@@ -522,6 +364,7 @@ async def process_ready_debounces(
                             logger.error(
                                 'Falha ao enviar resposta da IA 3x para %s. Desistindo deste turno.',
                                 lead.company_name,
+                                extra={'event': 'ai_send_failed', 'lead_id': lead.id},
                             )
                         continue
 
@@ -537,7 +380,14 @@ async def process_ready_debounces(
                     lead.last_message_at = now
                     await db.commit()
                     await redis_service.increment_daily_stat('sent', 1)
-                    logger.info('IA respondeu para %s.', lead.company_name)
+                    await redis_service.publish_event(
+                        'message_sent', {'lead_id': lead.id, 'sender': 'ai'}
+                    )
+                    logger.info(
+                        'IA respondeu para %s.',
+                        lead.company_name,
+                        extra={'event': 'ai_replied', 'lead_id': lead.id},
+                    )
 
                 processed += 1
         finally:
@@ -582,46 +432,32 @@ async def debounce_loop(
         await asyncio.sleep(1.5)
 
 
-async def reconcile_queued_leads(
-    *,
-    session_factory: async_sessionmaker[AsyncSession],
-    redis_service: RedisService,
-) -> int:
-    """Re-enqueue any DB leads stuck in na_fila that are missing from the Redis queue."""
-    queued_in_redis = await redis_service.queued_lead_ids()
-    async with session_factory() as db:
-        result = await db.execute(
-            select(Lead.id)
-            .where(Lead.stage == 'na_fila', Lead.ai_active.is_(True))
-            .order_by(Lead.created_at.asc())
-        )
-        db_ids = [row[0] for row in result.all()]
-
-    added = 0
-    for lead_id in db_ids:
-        if lead_id not in queued_in_redis:
-            await redis_service.enqueue_lead(lead_id)
-            added += 1
-    if added:
-        logger.info('Reconciliados %s lead(s) órfão(s) em na_fila de volta para o Redis.', added)
-    return added
-
-
 async def run_worker() -> None:
+    settings = get_settings()
+    configure_logging(settings.log_format)
+
     redis_service = RedisService.from_settings()
-    evolution_service = EvolutionService()
+    http_client = httpx.AsyncClient(
+        timeout=15.0,
+        limits=httpx.Limits(max_connections=30, max_keepalive_connections=15),
+    )
+    evolution_service = EvolutionService(http_client=http_client)
     ai_service = AiSdrService()
     await evolution_service.ensure_webhook()
     await reconcile_queued_leads(
         session_factory=AsyncSessionLocal, redis_service=redis_service
     )
-    logger.info('Garimpo Worker iniciado (Disparos + Debounce IA).')
+    logger.info(
+        'Garimpo Worker iniciado (Disparos + Debounce IA).',
+        extra={'event': 'worker_started'},
+    )
     try:
         await asyncio.gather(
             dispatch_loop(redis_service, evolution_service),
             debounce_loop(redis_service, evolution_service, ai_service),
         )
     finally:
+        await http_client.aclose()
         await redis_service.close()
 
 

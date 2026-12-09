@@ -9,7 +9,10 @@ def get_redis_service(request: Request) -> RedisService:
     return request.app.state.redis_service
 
 
-def get_evolution_service() -> EvolutionService:
+def get_evolution_service(request: Request) -> EvolutionService:
+    svc = getattr(request.app.state, 'evolution_service', None)
+    if svc is not None:
+        return svc
     return EvolutionService()
 
 

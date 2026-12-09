@@ -318,7 +318,7 @@ async def test_brain_test_chat_endpoint(test_env):
 async def test_gemini_fallback_on_503(monkeypatch):
     from types import SimpleNamespace
     from app.models.lead import Message
-    from app.services import ai_sdr_service
+    from app.services.sdr import service as sdr_service_mod
 
     called_models: list[str] = []
 
@@ -336,8 +336,8 @@ async def test_gemini_fallback_on_503(monkeypatch):
     async def fast_sleep(_sec: float):
         return None
 
-    monkeypatch.setattr(ai_sdr_service.genai, 'Client', FakeClient)
-    monkeypatch.setattr(ai_sdr_service.asyncio, 'sleep', fast_sleep)
+    monkeypatch.setattr(sdr_service_mod.genai, 'Client', FakeClient)
+    monkeypatch.setattr(sdr_service_mod.asyncio, 'sleep', fast_sleep)
 
     svc = AiSdrService()
     decision = await svc._call_gemini(
@@ -1017,8 +1017,10 @@ async def test_blacklist_only_hot_and_weak_site_audit(test_env, monkeypatch):
             return ['Site fora do ar']
         return []
 
+    from app.services.prospecting import site_audit as site_audit_mod
+
     monkeypatch.setattr(ProspectingService, '_search_playwright', fake_playwright_search)
-    monkeypatch.setattr(ps_mod, 'audit_website_health', fake_audit_health)
+    monkeypatch.setattr(site_audit_mod, 'audit_website_health', fake_audit_health)
 
     async with AsyncClient(transport=transport, base_url='http://test') as client:
         # 1. Add c-dismiss to blacklist
@@ -1181,7 +1183,9 @@ async def test_audit_403_dispatch_retry_reconcile_grammar_and_instant_bot(
                 raise httpx.ReadTimeout('slow')
             return SimpleNamespace(status_code=500, url=url, text='Error')
 
-    monkeypatch.setattr(ps_mod.httpx, 'AsyncClient', FakeClient)
+    from app.services.prospecting import site_audit as site_audit_mod
+
+    monkeypatch.setattr(site_audit_mod.httpx, 'AsyncClient', FakeClient)
     assert await ps_mod.audit_website_health('https://waf403.com.br') == []
     assert await ps_mod.audit_website_health('https://slowhost.com.br') == ['Site muito lento']
     assert await ps_mod.audit_website_health('https://broken500.com.br') == ['Site fora do ar']
@@ -1302,6 +1306,200 @@ async def test_audit_403_dispatch_retry_reconcile_grammar_and_instant_bot(
         )
         assert restored == 1
         assert lead_id in await redis_service.queued_lead_ids()
+
+
+@pytest.mark.asyncio
+async def test_security_auth_masked_keys_webhook_dlq_manual_fail_and_async_job(
+    test_env, monkeypatch
+):
+    from datetime import datetime, timedelta, timezone
+    from app.core.config import Settings
+    from app.core import security as sec_mod
+    from app.api.routes import auth as auth_mod
+    from app.models.lead import Message
+    from app.worker.main import reconcile_queued_leads
+
+    app = test_env['app']
+    session_factory = test_env['session_factory']
+    redis_service = test_env['redis_service']
+    evolution_mock = test_env['evolution_mock']
+    transport = ASGITransport(app=app)
+
+    async with AsyncClient(transport=transport, base_url='http://test') as client:
+        # 1. Masked API keys on GET and preserved real key when PUT sends masked value
+        r_put = await client.put(
+            '/api/v1/settings/connections',
+            json={
+                'alert_phone': '5573999998888',
+                'search_provider': 'google_places',
+                'search_api_key': 'AIzaSySecretSearchKey1234',
+                'ai_provider': 'gemini',
+                'ai_api_key': 'AIzaSySecretGeminiKey9876',
+            },
+        )
+        assert r_put.status_code == 200
+        assert '••••' in r_put.json()['ai_api_key']
+        assert 'SecretGemini' not in r_put.json()['ai_api_key']
+
+        r_put_masked = await client.put(
+            '/api/v1/settings/connections',
+            json={
+                'alert_phone': '5573999997777',
+                'search_provider': 'google_places',
+                'search_api_key': r_put.json()['search_api_key'],
+                'ai_provider': 'gemini',
+                'ai_api_key': r_put.json()['ai_api_key'],
+            },
+        )
+        assert r_put_masked.status_code == 200
+        async with session_factory() as db:
+            from app.services.defaults import get_or_create_connection_settings
+
+            conn = await get_or_create_connection_settings(db)
+            assert conn.ai_api_key == 'AIzaSySecretGeminiKey9876'
+            assert conn.search_api_key == 'AIzaSySecretSearchKey1234'
+
+        # 2. Manual message returns 502 if Evolution fails (no fake saved message!)
+        r_q = await client.post(
+            '/api/v1/prospecting/queue',
+            json={
+                'candidates': [
+                    {
+                        'company_name': 'Escritório DLQ Teste',
+                        'niche': 'Advocacia',
+                        'city': 'Ilhéus',
+                        'neighborhood': 'Centro',
+                        'phone': '5573991112233',
+                        'diagnostic': 'sem_site',
+                    }
+                ]
+            },
+        )
+        lead_id = r_q.json()['lead_ids'][0]
+
+        evolution_mock.send_text_message.return_value = False
+        r_manual_fail = await client.post(
+            f'/api/v1/leads/{lead_id}/messages', json={'text': 'Olá manual'}
+        )
+        assert r_manual_fail.status_code == 502
+        r_lead_check = await client.get(f'/api/v1/leads/{lead_id}')
+        assert len(r_lead_check.json()['messages']) == 0
+
+        # 3. 4 failed dispatch attempts -> DLQ dispatch_error set, reconciler skips it, retry-dispatch restores it
+        for _ in range(4):
+            await process_one_dispatch(
+                session_factory=session_factory,
+                redis_service=redis_service,
+                evolution_service=evolution_mock,
+            )
+        r_dlq = await client.get(f'/api/v1/leads/{lead_id}')
+        assert r_dlq.json()['dispatch_error'] is not None
+        assert r_dlq.json()['dispatch_attempts'] >= 4
+
+        restored_dlq = await reconcile_queued_leads(
+            session_factory=session_factory, redis_service=redis_service
+        )
+        assert restored_dlq == 0
+
+        r_dash = await client.get('/api/v1/dashboard')
+        assert r_dash.status_code == 200
+        assert r_dash.json()['errors']['failed_dispatches_count'] == 1
+        assert r_dash.json()['errors']['evolution_errors_today'] >= 1
+
+        r_retry = await client.post(f'/api/v1/leads/{lead_id}/retry-dispatch')
+        assert r_retry.status_code == 200
+        assert r_retry.json()['dispatch_error'] is None
+        assert lead_id in await redis_service.queued_lead_ids()
+
+        # 4. Temporal dedup: repeated manual message > 3 minutes later is NOT dropped
+        old_dt = datetime.now(timezone.utc) - timedelta(minutes=5)
+        async with session_factory() as db:
+            db.add(Message(lead_id=lead_id, sender='user', text='Perfeito!', created_at=old_dt))
+            await db.commit()
+        r_wh_rep = await client.post(
+            '/api/v1/webhooks/evolution',
+            json={
+                'event': 'messages.upsert',
+                'instance': 'test',
+                'data': {
+                    'key': {'id': 'ext-repeat-later', 'fromMe': True, 'remoteJid': '5573991112233@s.whatsapp.net'},
+                    'message': {'conversation': 'Perfeito!'},
+                },
+            },
+        )
+        assert r_wh_rep.status_code == 200
+        assert r_wh_rep.json()['status'] == 'stored_manual_from_phone'
+
+        # 5. Async prospecting job with live progress
+        async def fake_search(self, **kwargs):
+            return [
+                ProspectingCandidateOut(
+                    id='job-c1',
+                    company_name='Clínica Job Async',
+                    niche='Odonto',
+                    city='Ilhéus',
+                    neighborhood='Centro',
+                    phone='5573994445566',
+                    diagnostic='sem_site',
+                    rating=4.8,
+                    reviews_count=40,
+                )
+            ]
+
+        monkeypatch.setattr(ProspectingService, 'search', fake_search)
+        r_job = await client.post(
+            '/api/v1/prospecting/jobs',
+            json={'city': 'Ilhéus', 'niche': 'Odonto', 'limit': 5},
+        )
+        assert r_job.status_code == 202
+        job_id = r_job.json()['job_id']
+        for _ in range(25):
+            r_poll = await client.get(f'/api/v1/prospecting/jobs/{job_id}')
+            assert r_poll.status_code == 200
+            if r_poll.json()['status'] == 'completed':
+                break
+            await asyncio.sleep(0.05)
+        assert r_poll.json()['status'] == 'completed'
+        assert r_poll.json()['total_found'] == 1
+
+        # 6. Auth + Webhook secret enforcement when configured
+        secured_settings = Settings(
+            auth_username='vitor',
+            auth_password='super-secret-password',
+            auth_secret_key='jwt-signing-secret',
+            evolution_webhook_secret='wh-secret-123',
+        )
+        monkeypatch.setattr(sec_mod, 'get_settings', lambda: secured_settings)
+        monkeypatch.setattr(auth_mod, 'get_settings', lambda: secured_settings)
+
+        r_unauth = await client.get('/api/v1/dashboard')
+        assert r_unauth.status_code == 401
+
+        r_login = await client.post(
+            '/api/v1/auth/login',
+            json={'username': 'vitor', 'password': 'super-secret-password'},
+        )
+        assert r_login.status_code == 200
+        token = r_login.json()['access_token']
+
+        r_auth_ok = await client.get(
+            '/api/v1/dashboard', headers={'Authorization': f'Bearer {token}'}
+        )
+        assert r_auth_ok.status_code == 200
+
+        r_wh_bad = await client.post(
+            '/api/v1/webhooks/evolution',
+            json={'event': 'connection.update', 'instance': 't', 'data': {}},
+        )
+        assert r_wh_bad.status_code == 401
+
+        r_wh_ok = await client.post(
+            '/api/v1/webhooks/evolution',
+            headers={'x-webhook-secret': 'wh-secret-123'},
+            json={'event': 'connection.update', 'instance': 't', 'data': {}},
+        )
+        assert r_wh_ok.status_code == 200
+
 
 
 
