@@ -32,7 +32,7 @@ DEFAULT_TEMPLATES = [
         'content': (
             'Olá, equipe da {nome_empresa}! Vi o trabalho de vocês em {cidade} — nota excelente '
             'no Maps. Pergunta rápida sem compromisso: hoje vocês têm interesse em atrair mais '
-            'pedidos vindos do Google ou a agenda de {nicho} já está no limite?'
+            'pedidos vindos do Google ou a agenda de vocês já está no limite?'
         ),
     },
 ]

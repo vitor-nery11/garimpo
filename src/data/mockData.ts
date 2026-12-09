@@ -42,7 +42,7 @@ export const INITIAL_BRAIN_CONFIG: BrainConfig = {
       id: 'tpl-3',
       label: 'Variação 3 — Recuo Sem Pressão',
       content:
-        'Olá, equipe da {nome_empresa}! Vi o trabalho de vocês em {cidade} — nota excelente no Maps. Pergunta rápida sem compromisso: hoje vocês têm interesse em atrair mais pedidos vindos do Google ou a agenda de {nicho} já está no limite?',
+        'Olá, equipe da {nome_empresa}! Vi o trabalho de vocês em {cidade} — nota excelente no Maps. Pergunta rápida sem compromisso: hoje vocês têm interesse em atrair mais pedidos vindos do Google ou a agenda de vocês já está no limite?',
     },
   ],
   allowedStartTime: '08:30',

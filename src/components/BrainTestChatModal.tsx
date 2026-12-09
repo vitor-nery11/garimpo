@@ -261,6 +261,16 @@ export function BrainTestChatModal({
               timeLabel: nowLabel(),
             },
           ]);
+        } else if (res.action === 'ignore') {
+          setMessages((prev) => [
+            ...prev,
+            {
+              id: `sim-ignore-${Date.now()}`,
+              sender: 'ai',
+              text: '[Silêncio automático: mensagem de ausência/fila detectada — a IA continua ativa aguardando um humano responder.]',
+              timeLabel: nowLabel(),
+            },
+          ]);
         } else if (res.reply_text) {
           setMessages((prev) => [
             ...prev,

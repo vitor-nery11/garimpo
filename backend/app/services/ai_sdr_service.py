@@ -16,7 +16,7 @@ logger = logging.getLogger('garimpo.ai_sdr')
 
 @dataclass
 class AiDecision:
-    action: Literal['reply', 'handoff', 'wrong_channel']
+    action: Literal['reply', 'handoff', 'wrong_channel', 'ignore']
     reply_text: str | None = None
     handoff_summary: str | None = None
     reason: str | None = None
@@ -100,6 +100,52 @@ WRONG_CHANNEL_HEURISTIC_PHRASES = (
     'encaminhar para o responsável',
     'encaminhar sua mensagem para um responsável',
 )
+
+AWAY_AUTO_REPLY_PHRASES = (
+    'aguarde nosso retorno',
+    'aguardar nosso retorno',
+    'em breve retornaremos',
+    'favor aguardar',
+    'aguarde que em breve',
+    'respondidas durante o horário de atendimento',
+    'respondidas durante o horario de atendimento',
+    'fora do horário de atendimento',
+    'fora do horario de atendimento',
+    'no momento estamos ausentes',
+    'assim que possível retornaremos',
+    'assim que possivel retornaremos',
+    'em breve entraremos em contato',
+    'logo responderemos',
+    'retornaremos seu contato',
+    'estamos fechados no momento',
+    'nosso atendimento funciona de',
+    'horário de atendimento:',
+    'horario de atendimento:',
+    'pedimos, gentilmente, que aguarde',
+)
+
+
+def is_away_or_wait_auto_reply(history: list[Message], handoff_triggers: str = '') -> bool:
+    """Detect WhatsApp Business away / waiting-queue auto-replies after our opening message."""
+    has_prior_ai = any(m.sender in ('ai', 'user') for m in history)
+    if not has_prior_ai:
+        return False
+
+    turns = merge_conversation_turns(history)
+    last_lead_text = next(
+        (text.lower() for role, text in reversed(turns) if role == 'lead'), ''
+    )
+    if not last_lead_text:
+        return False
+
+    if any(phrase in last_lead_text for phrase in WRONG_CHANNEL_HEURISTIC_PHRASES):
+        return False
+
+    triggers = [t.strip().lower() for t in handoff_triggers.split(',') if t.strip()]
+    if any(trigger in last_lead_text for trigger in triggers):
+        return False
+
+    return any(phrase in last_lead_text for phrase in AWAY_AUTO_REPLY_PHRASES)
 
 
 def build_system_prompt(lead: Lead, brain: BrainSettings) -> str:
@@ -202,6 +248,15 @@ class AiSdrService:
         provider: str,
         api_key: str,
     ) -> AiDecision:
+        # Do not duplicate outreach when WhatsApp Business sends an automated away/waiting-queue reply
+        if is_away_or_wait_auto_reply(history, handoff_triggers=brain.handoff_triggers):
+            return AiDecision(
+                action='ignore',
+                reason='auto_reply_ausencia',
+                provider_used='auto_reply_filter',
+                model_used='rule',
+            )
+
         settings = get_settings()
         effective_key = api_key.strip() or (
             settings.gemini_api_key if provider == 'gemini' else settings.openai_api_key

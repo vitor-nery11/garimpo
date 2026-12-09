@@ -953,4 +953,197 @@ async def test_worker_aborts_stale_reply_when_new_fragment_arrives_mid_generatio
         assert await redis_service.has_pending_debounce(lead_id) is True
 
 
+@pytest.mark.asyncio
+async def test_blacklist_only_hot_and_weak_site_audit(test_env, monkeypatch):
+    from app.services import prospecting_service as ps_mod
+
+    app = test_env['app']
+    transport = ASGITransport(app=app)
+
+    async def fake_playwright_search(self, *, city, niche, limit, existing_phones):
+        return [
+            ProspectingCandidateOut(
+                id='c-hot',
+                company_name='Clínica Sem Site Top',
+                niche=niche,
+                city=city,
+                neighborhood='Moema',
+                phone='5511970001111',
+                maps_url='https://www.google.com/maps/place/clinica-top',
+                diagnostic='sem_site',
+                rating=4.9,
+                reviews_count=120,
+            ),
+            ProspectingCandidateOut(
+                id='c-weak',
+                company_name='Clínica Site Fora do Ar',
+                niche=niche,
+                city=city,
+                neighborhood='Pinheiros',
+                phone='5511970002222',
+                website_url='https://sitequebrado.com.br',
+                maps_url='https://www.google.com/maps/place/clinica-quebrada',
+                diagnostic='possui_site',
+                rating=4.8,
+                reviews_count=95,
+            ),
+            ProspectingCandidateOut(
+                id='c-good-site',
+                company_name='Clínica Site Moderno',
+                niche=niche,
+                city=city,
+                neighborhood='Jardins',
+                phone='5511970003333',
+                website_url='https://sitemoderno.com.br',
+                diagnostic='possui_site',
+                rating=4.9,
+                reviews_count=150,
+            ),
+            ProspectingCandidateOut(
+                id='c-dismiss',
+                company_name='Clínica Descartada',
+                niche=niche,
+                city=city,
+                neighborhood='Centro',
+                phone='5511970004444',
+                diagnostic='sem_site',
+                rating=4.8,
+                reviews_count=80,
+            ),
+        ]
+
+    async def fake_audit_health(url: str, timeout: float = 3.5) -> list[str]:
+        if 'sitequebrado' in url:
+            return ['Site fora do ar']
+        return []
+
+    monkeypatch.setattr(ProspectingService, '_search_playwright', fake_playwright_search)
+    monkeypatch.setattr(ps_mod, 'audit_website_health', fake_audit_health)
+
+    async with AsyncClient(transport=transport, base_url='http://test') as client:
+        # 1. Add c-dismiss to blacklist
+        r_bl = await client.post(
+            '/api/v1/prospecting/blacklist',
+            json={
+                'phone': '5511970004444',
+                'company_name': 'Clínica Descartada',
+                'reason': 'Irrelevante',
+            },
+        )
+        assert r_bl.status_code == 200
+        bl_id = r_bl.json()['id']
+
+        r_list = await client.get('/api/v1/prospecting/blacklist')
+        assert r_list.status_code == 200
+        assert len(r_list.json()) == 1
+
+        # 2. Search with only_hot=True and audit_websites=True
+        r_search = await client.post(
+            '/api/v1/prospecting/search',
+            json={
+                'city': 'São Paulo',
+                'niche': 'Clínica Odontológica',
+                'limit': 5,
+                'only_hot': True,
+                'audit_websites': True,
+            },
+        )
+        assert r_search.status_code == 200
+        results = r_search.json()
+        ids = [r['id'] for r in results]
+        # Blacklisted c-dismiss and healthy-site c-good-site must be excluded;
+        # c-hot and weak-site c-weak must both be promoted as hot leads!
+        assert 'c-dismiss' not in ids
+        assert 'c-good-site' not in ids
+        assert set(ids) == {'c-hot', 'c-weak'}
+
+        weak_item = next(r for r in results if r['id'] == 'c-weak')
+        assert weak_item['weak_site'] is True
+        assert weak_item['temperature'] == 'quente'
+        assert 'Site fora do ar' in weak_item['site_issues']
+        assert weak_item['maps_url'] == 'https://www.google.com/maps/place/clinica-quebrada'
+
+        # 3. Restore from blacklist
+        r_del = await client.delete(f'/api/v1/prospecting/blacklist/{bl_id}')
+        assert r_del.status_code == 200
+        assert r_del.json() == {'deleted': True}
+
+
+@pytest.mark.asyncio
+async def test_smart_opening_cleanup_bio_domains_and_away_auto_reply_silence(test_env):
+    from app.models.lead import Lead, Message
+    from app.services.ai_sdr_service import is_away_or_wait_auto_reply
+    from app.services.defaults import DEFAULT_TEMPLATES
+    from app.worker.main import (
+        choose_first_message,
+        clean_city_name,
+        clean_company_name,
+    )
+
+    # 1. Bio/link domains
+    assert classify_website('https://damaziocardosoadv.linkzo.site/')[0] == 'so_instagram'
+    assert classify_website('https://contate.me/rezende-pereira')[0] == 'so_instagram'
+
+    # 2. Natural name & city cleanup
+    assert clean_city_name('Ilhéus, BA') == 'Ilhéus'
+    assert clean_company_name('Habib Advocacia Ilhéus', 'Ilhéus, BA') == 'Habib Advocacia'
+    assert clean_company_name('PATURY ADVOGADOS', 'Ilhéus, BA') == 'Patury Advogados'
+    assert (
+        clean_company_name('Clariana Costa e Advogados Associados - Ilhéus', 'Ilhéus, BA')
+        == 'Clariana Costa e Advogados Associados'
+    )
+    assert clean_company_name('Angélica Ávila | Advogada', 'Ilhéus, BA') == 'Angélica Ávila'
+
+    # 3. Diagnostic-aware & rating-aware opening selection
+    lead_sem_site_no_rating = Lead(
+        company_name='PATURY ADVOGADOS',
+        niche='Escritório de Advocacia',
+        city='Ilhéus, BA',
+        phone='5573999990001',
+        diagnostic='sem_site',
+        rating=None,
+    )
+    for turn in range(6):
+        msg = choose_first_message(lead_sem_site_no_rating, DEFAULT_TEMPLATES, turn)
+        assert 'instagram/link externo' not in msg.lower()
+        assert 'avaliação muito boa' not in msg.lower()
+        assert 'nota excelente' not in msg.lower()
+        assert ', BA' not in msg
+        assert 'Patury Advogados' in msg
+
+    lead_weak_site = Lead(
+        company_name='Humberto Melo Advocacia',
+        niche='Escritório de Advocacia',
+        city='Ilhéus, BA',
+        phone='5573999990002',
+        website_url='http://humbertomeloadvocacia.com.br/',
+        diagnostic='possui_site',
+        rating=5.0,
+    )
+    msg_weak = choose_first_message(lead_weak_site, DEFAULT_TEMPLATES, 1)
+    assert 'instagram/link externo' not in msg_weak.lower()
+    assert 'humbertomeloadvocacia.com.br' in msg_weak
+
+    # 4. Away / waiting-queue auto-reply detection stays silent & keeps AI active
+    away_history = [
+        Message(id='m1', lead_id='l1', sender='ai', text='Olá! Vi vocês no Google...'),
+        Message(
+            id='m2',
+            lead_id='l1',
+            sender='lead',
+            text='Agradecemos sua mensagem. Favor aguardar que em breve retornaremos o contato. Horário de atendimento: Segunda à Sexta das 08h às 17h.',
+        ),
+    ]
+    assert is_away_or_wait_auto_reply(away_history) is True
+
+    # Real human objection must NOT be ignored
+    human_history = [
+        Message(id='m1', lead_id='l1', sender='ai', text='Olá! Vi vocês no Google...'),
+        Message(id='m2', lead_id='l1', sender='lead', text='Já temos gestor de tráfego aqui'),
+    ]
+    assert is_away_or_wait_auto_reply(human_history) is False
+
+
+
+
 
