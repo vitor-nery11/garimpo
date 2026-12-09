@@ -1144,6 +1144,167 @@ async def test_smart_opening_cleanup_bio_domains_and_away_auto_reply_silence(tes
     assert is_away_or_wait_auto_reply(human_history) is False
 
 
+@pytest.mark.asyncio
+async def test_audit_403_dispatch_retry_reconcile_grammar_and_instant_bot(
+    test_env, monkeypatch
+):
+    from datetime import datetime, timedelta, timezone
+    from types import SimpleNamespace
+
+    import httpx
+
+    from app.models.lead import Lead, Message
+    from app.services import prospecting_service as ps_mod
+    from app.services.ai_sdr_service import is_away_or_wait_auto_reply
+    from app.services.defaults import DEFAULT_TEMPLATES
+    from app.worker.main import (
+        choose_first_message,
+        clean_company_name,
+        reconcile_queued_leads,
+    )
+
+    # 1. Website audit must NOT mark 403 WAF or Timeout as "Site fora do ar"
+    class FakeClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return None
+
+        async def get(self, url, headers=None):
+            if 'waf403' in url:
+                return SimpleNamespace(status_code=403, url=url, text='Forbidden')
+            if 'slowhost' in url:
+                raise httpx.ReadTimeout('slow')
+            return SimpleNamespace(status_code=500, url=url, text='Error')
+
+    monkeypatch.setattr(ps_mod.httpx, 'AsyncClient', FakeClient)
+    assert await ps_mod.audit_website_health('https://waf403.com.br') == []
+    assert await ps_mod.audit_website_health('https://slowhost.com.br') == ['Site muito lento']
+    assert await ps_mod.audit_website_health('https://broken500.com.br') == ['Site fora do ar']
+
+    # 2. Grammar, solo-role cleanup, and honest possui_site opening
+    assert clean_company_name('Marcus Portugal Advogado Trabalhista', 'Ilhéus, BA') == 'Marcus Portugal'
+    lead_escritorio = Lead(
+        company_name='Escritório de Advogados Paulo Smith',
+        niche='Escritório de Advocacia',
+        city='Ilhéus, BA',
+        phone='5573999000011',
+        diagnostic='sem_site',
+        rating=3.0,
+    )
+    msg_esc = choose_first_message(lead_escritorio, DEFAULT_TEMPLATES, 0)
+    assert 'Vi o Escritório de Advogados Paulo Smith' in msg_esc
+    assert 'Vi a Escritório' not in msg_esc
+
+    lead_solo = Lead(
+        company_name='Angélica Ávila | Advogada',
+        niche='Escritório de Advocacia',
+        city='Ilhéus, BA',
+        phone='5573999000012',
+        diagnostic='sem_site',
+        rating=None,
+    )
+    msg_solo = choose_first_message(lead_solo, DEFAULT_TEMPLATES, 0)
+    assert msg_solo.startswith('Olá, Angélica Ávila!')
+
+    lead_site = Lead(
+        company_name='João Penna Advocacia',
+        niche='Escritório de Advocacia',
+        city='Ilhéus, BA',
+        phone='5573999000013',
+        website_url='https://joaopennaadvocacia.com.br/',
+        diagnostic='possui_site',
+        rating=5.0,
+    )
+    msg_site = choose_first_message(lead_site, DEFAULT_TEMPLATES, 0)
+    assert 'não está abrindo bem' not in msg_site
+    assert 'travando' not in msg_site
+    assert 'joaopennaadvocacia.com.br' in msg_site
+
+    # 3. Instant <=10s WhatsApp Business auto-greeting silenced, delayed human reply NOT silenced
+    t0 = datetime.now(timezone.utc)
+    instant_bot = [
+        Message(id='a1', lead_id='l1', sender='ai', text='Olá! Vi vocês no Google...', created_at=t0),
+        Message(
+            id='a2',
+            lead_id='l1',
+            sender='lead',
+            text='Angélica Ávila |Advogada agradece seu contato. Como podemos ajudar?',
+            created_at=t0 + timedelta(seconds=3),
+        ),
+    ]
+    assert is_away_or_wait_auto_reply(instant_bot) is True
+
+    delayed_human = [
+        Message(id='b1', lead_id='l1', sender='ai', text='Olá! Vi vocês no Google...', created_at=t0),
+        Message(
+            id='b2',
+            lead_id='l1',
+            sender='lead',
+            text='Olá, como posso ajudar?',
+            created_at=t0 + timedelta(seconds=45),
+        ),
+    ]
+    assert is_away_or_wait_auto_reply(delayed_human) is False
+
+    # 4. Failed 1st dispatch re-enqueues without faking 'abordado', and reconcile restores orphan na_fila
+    app = test_env['app']
+    session_factory = test_env['session_factory']
+    redis_service: RedisService = test_env['redis_service']
+    evolution_mock = test_env['evolution_mock']
+    evolution_mock.send_text_message.return_value = False
+    transport = ASGITransport(app=app)
+
+    async with AsyncClient(transport=transport, base_url='http://test') as client:
+        r_brain = await client.get('/api/v1/settings/brain')
+        bp = r_brain.json()
+        bp['allowed_start_time'] = '00:00'
+        bp['allowed_end_time'] = '23:59'
+        await client.put('/api/v1/settings/brain', json=bp)
+
+        r_q = await client.post(
+            '/api/v1/prospecting/queue',
+            json={
+                'candidates': [
+                    {
+                        'company_name': 'Escritório Retry Teste',
+                        'niche': 'Escritório de Advocacia',
+                        'city': 'Ilhéus',
+                        'neighborhood': 'Centro',
+                        'phone': '5573998887766',
+                        'diagnostic': 'sem_site',
+                    }
+                ]
+            },
+        )
+        lead_id = r_q.json()['lead_ids'][0]
+
+        delay = await process_one_dispatch(
+            session_factory=session_factory,
+            redis_service=redis_service,
+            evolution_service=evolution_mock,
+        )
+        assert delay == 15
+        r_lead = await client.get(f'/api/v1/leads/{lead_id}')
+        assert r_lead.json()['stage'] == 'na_fila'
+        assert len(r_lead.json()['messages']) == 0
+        assert lead_id in await redis_service.queued_lead_ids()
+
+        # Simulate orphan na_fila after Redis flush -> reconcile must restore it
+        await redis_service.client.delete('garimpo:dispatch_queue')
+        assert await redis_service.queue_size() == 0
+        restored = await reconcile_queued_leads(
+            session_factory=session_factory, redis_service=redis_service
+        )
+        assert restored == 1
+        assert lead_id in await redis_service.queued_lead_ids()
+
+
+
 
 
 

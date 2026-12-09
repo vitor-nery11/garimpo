@@ -124,11 +124,24 @@ AWAY_AUTO_REPLY_PHRASES = (
     'pedimos, gentilmente, que aguarde',
 )
 
+INSTANT_AUTO_GREETING_PHRASES = (
+    'agradece seu contato',
+    'seja bem-vindo',
+    'seja bem vindo',
+    'seja muito bem-vindo',
+    'seja muito bem vindo',
+    'comunicamos que estamos atendendo',
+    'como podemos ajudar',
+    'como posso ajudar',
+    'em que posso ajudar',
+    'em que podemos ajudar',
+)
+
 
 def is_away_or_wait_auto_reply(history: list[Message], handoff_triggers: str = '') -> bool:
-    """Detect WhatsApp Business away / waiting-queue auto-replies after our opening message."""
-    has_prior_ai = any(m.sender in ('ai', 'user') for m in history)
-    if not has_prior_ai:
+    """Detect WhatsApp Business away / waiting-queue or instant (<10s) bot greetings after our opening."""
+    ai_messages = [m for m in history if m.sender in ('ai', 'user')]
+    if not ai_messages:
         return False
 
     turns = merge_conversation_turns(history)
@@ -145,10 +158,34 @@ def is_away_or_wait_auto_reply(history: list[Message], handoff_triggers: str = '
     if any(trigger in last_lead_text for trigger in triggers):
         return False
 
-    return any(phrase in last_lead_text for phrase in AWAY_AUTO_REPLY_PHRASES)
+    if any(phrase in last_lead_text for phrase in AWAY_AUTO_REPLY_PHRASES):
+        return True
+
+    # Instant WhatsApp Business greeting/notice arriving <= 10s after our opening message
+    last_ai = ai_messages[-1]
+    lead_after_ai = [
+        m for m in history if m.sender == 'lead' and m.created_at and last_ai.created_at and m.created_at >= last_ai.created_at
+    ]
+    if lead_after_ai:
+        first_reply_delta = (lead_after_ai[0].created_at - last_ai.created_at).total_seconds()
+        if 0 <= first_reply_delta <= 10 and any(
+            phrase in last_lead_text for phrase in INSTANT_AUTO_GREETING_PHRASES
+        ):
+            return True
+
+    return False
 
 
 def build_system_prompt(lead: Lead, brain: BrainSettings) -> str:
+    if lead.rating is not None and lead.rating >= 4.5:
+        reviews_info = f' ({lead.reviews_count} avaliações)' if lead.reviews_count else ''
+        rating_line = f'- Avaliação no Google: {lead.rating:.1f} estrelas{reviews_info}\n'
+    else:
+        rating_line = (
+            '- Avaliação no Google: Sem avaliações relevantes cadastradas '
+            '(NUNCA elogie nota, estrelas ou "ótima reputação no Google"!)\n'
+        )
+
     return (
         f'{brain.persona_prompt}\n\n'
         f'PROBLEMA QUE RESOLVEMOS:\n{brain.problem_solved}\n\n'
@@ -158,9 +195,13 @@ def build_system_prompt(lead: Lead, brain: BrainSettings) -> str:
         f'- Empresa: {lead.company_name}\n'
         f'- Nicho: {lead.niche}\n'
         f'- Cidade: {lead.city} ({lead.neighborhood})\n'
-        f'- Diagnóstico do Site: {lead.diagnostic}\n\n'
+        f'- Diagnóstico do Site: {lead.diagnostic}\n'
+        f'{rating_line}\n'
         'MÉTODO DE CONDUÇÃO — FECHAMENTO INVERTIDO:\n'
         '- NUNCA empurre venda, nunca faça pitch genérico nem liste benefícios sem o lead pedir.\n'
+        '- NUNCA repita a mesma pergunta nem a mesma abertura que você já mandou no histórico. '
+        'Se o lead apenas cumprimentou (ex.: "Bom dia", "Tudo e você?") após você já ter feito a pergunta diagnóstica, '
+        'responda o cumprimento de forma leve e avance mudando o ângulo ou indo direto ao ponto sem copiar a frase anterior.\n'
         '- Conduza em 4 passos naturais, sempre com mensagens curtas (máx. 2–3 frases) e no máximo 1 pergunta leve por turno:\n'
         '  1) Diagnóstico (máx. 2 perguntas no total — não vire interrogatório): faça o lead falar com as próprias palavras como capta clientes hoje e onde está o gargalo.\n'
         '  2) Espelhamento: valide e devolva brevemente o que ele disse para gerar concordância (1º "sim"). Se o lead citar tráfego pago/anúncios, aproveite o gancho imediatamente.\n'

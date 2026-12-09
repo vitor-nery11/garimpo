@@ -55,6 +55,40 @@ ORG_KEYWORDS = (
 )
 
 
+MASCULINE_PREFIXES = (
+    'escritório',
+    'escritorio',
+    'instituto',
+    'centro',
+    'grupo',
+    'estúdio',
+    'estudio',
+    'studio',
+    'consultório',
+    'consultorio',
+    'laboratório',
+    'laboratorio',
+    'ateliê',
+    'atelie',
+    'dr ',
+    'dr.',
+)
+
+SOLO_ROLE_SUFFIX_RE = re.compile(
+    r'\s+(?:advogad[oa]|dr\.?|dra\.?)(?:\s+(?:trabalhista|criminalista|previdenci[áa]ri[oa]|'
+    r'imobili[áa]ri[oa]|c[íi]vel|tributarista|familiar|especialista.*))?$',
+    re.IGNORECASE,
+)
+
+
+def article_for_company(name: str) -> str:
+    """Return Portuguese definite article ('o' or 'a') matching the company name."""
+    low = (name or '').strip().lower()
+    if any(low.startswith(prefix) for prefix in MASCULINE_PREFIXES):
+        return 'o'
+    return 'a'
+
+
 def clean_city_name(city: str) -> str:
     """Strip trailing Brazilian state codes like ', BA' or ' - SP' for natural WhatsApp phrasing."""
     cleaned = (city or '').strip()
@@ -100,6 +134,12 @@ def clean_company_name(company_name: str, city: str = '') -> str:
             if len(head) >= 4:
                 name = head
 
+    # Remove trailing solo-practitioner role titles (e.g. "Marcus Portugal Advogado Trabalhista" -> "Marcus Portugal")
+    if not any(k in name.lower() for k in ORG_KEYWORDS):
+        stripped_role = SOLO_ROLE_SUFFIX_RE.sub('', name).strip(' -|,')
+        if len(stripped_role.split()) >= 2:
+            name = stripped_role
+
     # Remove trailing city name repetition (e.g. "Habib Advocacia Ilhéus" -> "Habib Advocacia")
     short_city = clean_city_name(city)
     if short_city and len(name) > len(short_city) + 4:
@@ -124,13 +164,18 @@ def is_personal_professional_name(name: str) -> bool:
 def render_first_message(template_text: str, lead: Lead) -> str:
     short_city = clean_city_name(lead.city)
     short_name = clean_company_name(lead.company_name, short_city)
+    art = article_for_company(short_name)
     text = (
         template_text.replace('{nome_empresa}', short_name)
         .replace('{cidade}', short_city)
         .replace('{nicho}', lead.niche)
     )
+    # Fix feminine article before masculine nouns ("Vi a Escritório..." -> "Vi o Escritório...")
+    if art == 'o':
+        text = text.replace(f'Vi a {short_name}', f'Vi o {short_name}')
+        text = text.replace(f'da {short_name}', f'do {short_name}')
     # Soften awkward "pessoal da Dra..." / "equipe da Dr..." for solo practitioners
-    if is_personal_professional_name(short_name):
+    if is_personal_professional_name(lead.company_name):
         text = re.sub(r'\b(pessoal|equipe)\s+d[aeo]\s+', '', text, flags=re.IGNORECASE)
     # Fix awkward "agenda de Escritório de Advocacia"
     text = re.sub(r'agenda de Escritório de Advocacia', 'agenda do escritório', text, flags=re.IGNORECASE)
@@ -144,10 +189,12 @@ def choose_first_message(
     short_city = clean_city_name(lead.city)
     short_name = clean_company_name(lead.company_name, short_city)
     has_good_rating = lead.rating is not None and lead.rating >= 4.5
-    is_solo = is_personal_professional_name(short_name)
-    greeting = f'Olá, {short_name}! Tudo bem?' if is_solo else f'Olá! Tudo bem? Vi a {short_name} aqui em {short_city}'
+    is_solo = is_personal_professional_name(lead.company_name)
+    art = article_for_company(short_name)
+    prep_de = 'de' if is_solo else ('do' if art == 'o' else 'da')
+    greeting = f'Olá, {short_name}! Tudo bem?' if is_solo else f'Olá! Tudo bem? Vi {art} {short_name} aqui em {short_city}'
 
-    # 1. Businesses with an existing website (weak site / redesign opportunity)
+    # 1. Businesses with an existing website — honest Fechamento Invertido opening (never falsely claim site is down)
     if lead.diagnostic == 'possui_site':
         host = ''
         if lead.website_url:
@@ -156,20 +203,17 @@ def choose_first_message(
         site_ref = f' ({host})' if host else ''
         variations = [
             (
-                f'Olá! Tudo bem? Encontrei a {short_name} aqui em {short_city} pelo Google e '
-                f'notei que o site cadastrado{site_ref} não está abrindo bem ou sem atalho rápido '
-                f'para o WhatsApp. Hoje a maioria dos clientes chega por indicação e pelo Maps mesmo?'
+                f'Olá! Tudo bem? Vi o perfil {prep_de} {short_name} aqui em {short_city} no Google e '
+                f'dei uma olhada no site{site_ref}. Hoje vocês sentem que o site já traz clientes novos '
+                f'direto pro WhatsApp ou a maioria ainda chega por indicação e pelo Maps?'
             ),
             (
-                f'Olá! Estava pesquisando opções em {short_city} e vi o perfil da {short_name} no Google. '
-                f'Tentei acessar o site{site_ref} pelo celular e notei que pode estar travando parte de '
-                f'quem busca vocês — hoje vocês já conseguem captar bem pelo Google ou mais por indicação?'
+                f'Olá! Estava pesquisando opções em {short_city}, vi o perfil {prep_de} {short_name} no Google '
+                f'e abri o site{site_ref}. Pergunta rápida sem compromisso: hoje o site já gera pedidos '
+                f'de orçamento no WhatsApp com frequência ou vocês dependem mais de indicação?'
             ),
         ]
-        msg = variations[sent_today % len(variations)]
-        if is_solo:
-            msg = msg.replace(f'a {short_name}', short_name).replace(f'da {short_name}', f'de {short_name}')
-        return msg
+        return variations[sent_today % len(variations)]
 
     # Helper to classify user-defined templates so we never send factually wrong claims
     def _mentions_instagram(content: str) -> bool:
@@ -214,9 +258,13 @@ def choose_first_message(
                     f'está sem site oficial vinculado. Hoje a maioria dos clientes chega por indicação mesmo?'
                 ),
                 (
-                    f'Olá! Vi a {short_name} no Google Maps aqui em {short_city} e notei que ainda '
+                    f'Olá! Vi {art} {short_name} no Google Maps aqui em {short_city} e notei que ainda '
                     f'não têm um site próprio ligado ao perfil. Pergunta rápida sem compromisso: hoje vocês '
                     f'têm interesse em atrair mais pedidos vindos do Google ou a agenda já está no limite?'
+                    if not is_solo
+                    else f'{greeting} Vi seu perfil no Google Maps aqui em {short_city} e notei que ainda '
+                    f'está sem site próprio vinculado. Pergunta rápida sem compromisso: hoje você tem interesse '
+                    f'em atrair mais contatos vindos do Google ou a agenda já está no limite?'
                 ),
             ]
             return fallbacks[sent_today % len(fallbacks)]
@@ -277,11 +325,26 @@ async def process_one_dispatch(
             await redis_service.mark_outgoing_message(lead.id, text)
             sent_ok = await evolution_service.send_text_message(lead.phone, text)
             if not sent_ok:
-                logger.warning(
-                    'Falha ao enviar via Evolution API para %s (%s). Mantendo histórico.',
+                retry_key = f'garimpo:dispatch:retries:{lead.id}'
+                retries = int(await redis_service.client.incr(retry_key))
+                await redis_service.client.expire(retry_key, 600)
+                if retries <= 3:
+                    logger.warning(
+                        'Falha ao enviar 1ª mensagem via Evolution API para %s (%s) (tentativa %s/3). Re-enfileirando.',
+                        lead.company_name,
+                        lead.phone,
+                        retries,
+                    )
+                    await redis_service.enqueue_lead(lead.id)
+                    return 15
+                logger.error(
+                    'Falha ao enviar 1ª mensagem 3x para %s (%s). Mantendo em na_fila sem gravar envio falso.',
                     lead.company_name,
                     lead.phone,
                 )
+                return 10
+
+            await redis_service.client.delete(f'garimpo:dispatch:retries:{lead.id}')
 
             now = datetime.now(timezone.utc)
             db.add(Message(lead_id=lead.id, sender='ai', text=text, created_at=now))
@@ -519,11 +582,39 @@ async def debounce_loop(
         await asyncio.sleep(1.5)
 
 
+async def reconcile_queued_leads(
+    *,
+    session_factory: async_sessionmaker[AsyncSession],
+    redis_service: RedisService,
+) -> int:
+    """Re-enqueue any DB leads stuck in na_fila that are missing from the Redis queue."""
+    queued_in_redis = await redis_service.queued_lead_ids()
+    async with session_factory() as db:
+        result = await db.execute(
+            select(Lead.id)
+            .where(Lead.stage == 'na_fila', Lead.ai_active.is_(True))
+            .order_by(Lead.created_at.asc())
+        )
+        db_ids = [row[0] for row in result.all()]
+
+    added = 0
+    for lead_id in db_ids:
+        if lead_id not in queued_in_redis:
+            await redis_service.enqueue_lead(lead_id)
+            added += 1
+    if added:
+        logger.info('Reconciliados %s lead(s) órfão(s) em na_fila de volta para o Redis.', added)
+    return added
+
+
 async def run_worker() -> None:
     redis_service = RedisService.from_settings()
     evolution_service = EvolutionService()
     ai_service = AiSdrService()
     await evolution_service.ensure_webhook()
+    await reconcile_queued_leads(
+        session_factory=AsyncSessionLocal, redis_service=redis_service
+    )
     logger.info('Garimpo Worker iniciado (Disparos + Debounce IA).')
     try:
         await asyncio.gather(

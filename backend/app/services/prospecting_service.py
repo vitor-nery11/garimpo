@@ -184,9 +184,11 @@ CRITICAL_SITE_ISSUES = (
     'Não adaptado p/ celular',
 )
 
+WAF_PROTECTED_STATUSES = (401, 403, 405, 429)
 
-async def audit_website_health(url: str, timeout: float = 3.5) -> list[str]:
-    """Quickly inspect a business website for redesign opportunities (offline, no HTTPS, no mobile, no WhatsApp)."""
+
+async def audit_website_health(url: str, timeout: float = 10.0) -> list[str]:
+    """Quickly inspect a business website for redesign opportunities without false-flagging WAFs or slow hosts."""
     cleaned, _, _ = _extract_host(url)
     if not cleaned:
         return []
@@ -196,15 +198,25 @@ async def audit_website_health(url: str, timeout: float = 3.5) -> list[str]:
         'User-Agent': (
             'Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 '
             '(KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36'
-        )
+        ),
+        'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+        'Accept-Language': 'pt-BR,pt;q=0.9,en;q=0.8',
+        'Upgrade-Insecure-Requests': '1',
     }
+    client_timeout = httpx.Timeout(connect=5.0, read=timeout, write=5.0, pool=5.0)
     try:
         async with httpx.AsyncClient(
-            timeout=timeout, follow_redirects=True, verify=True
+            timeout=client_timeout, follow_redirects=True, verify=True
         ) as client:
             resp = await client.get(cleaned, headers=headers)
-            if resp.status_code >= 400:
+            # 401/403/405/429 mean the server is live behind Cloudflare/WAF — NOT offline
+            if resp.status_code in WAF_PROTECTED_STATUSES:
+                return []
+            if resp.status_code in (404, 410) or resp.status_code >= 500:
                 return ['Site fora do ar']
+            if resp.status_code >= 400:
+                return []
+
             final_url = str(resp.url).lower()
             if final_url.startswith('http://'):
                 issues.append('Sem HTTPS (Não seguro)')
@@ -217,6 +229,8 @@ async def audit_website_health(url: str, timeout: float = 3.5) -> list[str]:
                     for tok in ('wa.me', 'api.whatsapp.com', 'whatsapp', 'whats.link')
                 ):
                     issues.append('Site sem botão WhatsApp')
+    except httpx.TimeoutException:
+        issues.append('Site muito lento')
     except httpx.ConnectError as exc:
         err_msg = str(exc).lower()
         if 'ssl' in err_msg or 'certificate' in err_msg or 'tls' in err_msg:
@@ -224,7 +238,7 @@ async def audit_website_health(url: str, timeout: float = 3.5) -> list[str]:
         else:
             issues.append('Site fora do ar')
     except Exception:
-        issues.append('Site fora do ar')
+        return []
 
     return issues
 

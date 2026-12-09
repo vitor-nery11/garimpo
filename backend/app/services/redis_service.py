@@ -96,6 +96,10 @@ class RedisService:
     async def queue_size(self) -> int:
         return int(await self.client.llen(DISPATCH_QUEUE_KEY))
 
+    async def queued_lead_ids(self) -> set[str]:
+        items = await self.client.lrange(DISPATCH_QUEUE_KEY, 0, -1)
+        return set(items or [])
+
     # ------------------------------------------------------------------
     # Worker state & countdown
     # ------------------------------------------------------------------
