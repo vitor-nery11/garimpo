@@ -7,7 +7,7 @@ from app.models.lead import Message
 
 @dataclass
 class AiDecision:
-    action: Literal['reply', 'handoff', 'wrong_channel', 'ignore']
+    action: Literal['reply', 'handoff', 'wrong_channel', 'ignore', 'close_polite']
     reply_text: str | None = None
     handoff_summary: str | None = None
     reason: str | None = None
@@ -136,13 +136,94 @@ IVR_COMMERCIAL_KEYWORDS = (
     'comercial',
     'outros assuntos',
     'outro assunto',
+    'outras informações',
+    'outras informacoes',
     'falar com atendente',
     'falar com a equipe',
 )
 
+BOT_LOOP_ERROR_PHRASES = (
+    'não entendi sua resposta',
+    'nao entendi sua resposta',
+    'digite apenas o número',
+    'digite apenas o numero',
+    'digite apenas o *número*',
+    'digite apenas o *numero*',
+    'opção inválida',
+    'opcao invalida',
+    'não compreendi sua resposta',
+    'nao compreendi sua resposta',
+    'não consegui entender',
+    'nao consegui entender',
+    'escolha uma opção válida',
+    'escolha uma opcao valida',
+)
+
+HARD_OPTOUT_PHRASES = (
+    'pare de mandar',
+    'parar de mandar',
+    'não mandar mais',
+    'nao mandar mais',
+    'remova meu número',
+    'remover meu número',
+    'remover meu numero',
+    'retire meu número',
+    'retirar meu número',
+    'não me mande mais',
+    'nao me mande mais',
+    'vou denunciar',
+    'vou bloquear',
+    'para de encher',
+)
+
+POLITE_REJECTION_PHRASES = (
+    'já temos uma empresa responsável',
+    'ja temos uma empresa responsavel',
+    'já temos empresa responsável',
+    'ja temos empresa responsavel',
+    'já temos uma equipe responsável',
+    'ja temos uma equipe responsavel',
+    'já temos equipe responsável',
+    'ja temos equipe responsavel',
+    'já temos equipe de marketing',
+    'ja temos equipe de marketing',
+    'já temos agência',
+    'ja temos agencia',
+    'não temos interesse',
+    'nao temos interesse',
+    'não tenho interesse',
+    'nao tenho interesse',
+    'sem interesse no momento',
+    'não precisamos no momento',
+    'nao precisamos no momento',
+    'não preciso no momento',
+    'nao preciso no momento',
+    'no momento não precisamos',
+    'no momento nao precisamos',
+    'obrigado pelo contato, mas no momento',
+    'agradecemos pelo seu contato',
+    'agradeço o contato',
+    'agradeco o contato',
+)
+
+POLITE_GOODBYE_VARIATIONS = (
+    'Perfeito, muito obrigado pelo retorno! Desejo muito sucesso por aí.',
+    'Combinado, agradeço muito pela atenção! Qualquer coisa no futuro, fico à disposição.',
+    'Sem problemas, obrigado por avisar! Ótima semana e sucesso por aí.',
+)
+
+
+def _extract_ivr_options(text: str) -> list[tuple[str, str]]:
+    options: list[tuple[str, str]] = []
+    for line in (text or '').splitlines():
+        match = IVR_OPTION_LINE_RE.match(line)
+        if match:
+            options.append((match.group(1), match.group(2).strip().lower()))
+    return options
+
 
 def detect_ivr_commercial_option(history: list[Message]) -> str | None:
-    """Detect numbered WhatsApp IVR menus (e.g. '5 - Quero apresentar meu serviço') and return just the digit."""
+    """Detect numbered WhatsApp IVR menus (2+ options) with a commercial/other option and return ONLY the digit."""
     ai_messages = [m for m in history if m.sender in ('ai', 'user')]
     if not ai_messages:
         return None
@@ -154,22 +235,87 @@ def detect_ivr_commercial_option(history: list[Message]) -> str | None:
     if not last_lead_text:
         return None
 
-    options: list[tuple[str, str]] = []
-    for line in last_lead_text.splitlines():
-        match = IVR_OPTION_LINE_RE.match(line)
-        if match:
-            options.append((match.group(1), match.group(2).strip().lower()))
-
-    if len(options) < 3:
+    options = _extract_ivr_options(last_lead_text)
+    if len(options) < 2:
         return None
 
-    # Prefer explicit commercial/service/partnership options first, then "outros assuntos"
     for keyword in IVR_COMMERCIAL_KEYWORDS:
         for digit, label in options:
             if keyword in label:
                 return digit
 
     return None
+
+
+def is_bot_loop_or_deadend_ivr(history: list[Message]) -> bool:
+    """Stop bot-vs-bot loops immediately (e.g. 'não entendi sua resposta' or menus with no commercial option)."""
+    ai_messages = [m for m in history if m.sender in ('ai', 'user')]
+    if not ai_messages:
+        return False
+
+    turns = merge_conversation_turns(history)
+    last_lead_text = next(
+        (text.lower() for role, text in reversed(turns) if role == 'lead'), ''
+    )
+    if not last_lead_text:
+        return False
+
+    # 1. Explicit bot confusion / invalid-option loop (e.g. Médico Center bug!)
+    if any(phrase in last_lead_text for phrase in BOT_LOOP_ERROR_PHRASES):
+        return True
+
+    # 2. Numbered IVR menu (2+ options) that has NO commercial/other option (e.g. 1-Clínica / 2-Laboratório)
+    options = _extract_ivr_options(last_lead_text)
+    if len(options) >= 2 and detect_ivr_commercial_option(history) is None:
+        return True
+
+    return False
+
+
+def detect_polite_rejection(
+    history: list[Message], *, seed: int = 0
+) -> tuple[bool, str | None, str]:
+    """Detect opt-outs or polite rejections so the AI NEVER insists (prevents WhatsApp spam reports)."""
+    ai_messages = [m for m in history if m.sender in ('ai', 'user')]
+    if not ai_messages:
+        return False, None, ''
+
+    turns = merge_conversation_turns(history)
+    last_lead_text = next(
+        (text.lower() for role, text in reversed(turns) if role == 'lead'), ''
+    )
+    if not last_lead_text:
+        return False, None, ''
+
+    # Hard opt-out -> close silently, ZERO further messages!
+    if any(phrase in last_lead_text for phrase in HARD_OPTOUT_PHRASES):
+        return True, None, 'hard_optout'
+
+    # If the lead explicitly asked a question or showed buying interest, don't treat as rejection
+    if '?' in last_lead_text and any(
+        k in last_lead_text for k in ('quanto', 'valor', 'como funciona', 'prévia', 'previa')
+    ):
+        return False, None, ''
+
+    # Polite rejection (e.g. "já temos equipe responsável! Agradeço o contato")
+    matched_rejection = any(phrase in last_lead_text for phrase in POLITE_REJECTION_PHRASES)
+    # Require explicit refusal/already-have-provider phrasing (avoid false positives on pure "agradeço o contato" inside a question)
+    if matched_rejection and (
+        'já temos' in last_lead_text
+        or 'ja temos' in last_lead_text
+        or 'não tem' in last_lead_text
+        or 'nao tem' in last_lead_text
+        or 'não tenh' in last_lead_text
+        or 'nao tenh' in last_lead_text
+        or 'sem interesse' in last_lead_text
+        or 'não precis' in last_lead_text
+        or 'nao precis' in last_lead_text
+        or 'mas no momento' in last_lead_text
+    ):
+        goodbye = POLITE_GOODBYE_VARIATIONS[seed % len(POLITE_GOODBYE_VARIATIONS)]
+        return True, goodbye, 'polite_rejection'
+
+    return False, None, ''
 
 INSTANT_AUTO_GREETING_PHRASES = (
     'agradece seu contato',

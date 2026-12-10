@@ -1,13 +1,16 @@
+import { useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
   Clock,
   Flame,
+  Loader2,
   MessageCircle,
   Pause,
   Play,
   Plus,
   Radar,
+  RotateCcw,
   Send,
   ShieldCheck,
   TrendingUp,
@@ -31,8 +34,20 @@ export function DashboardPage() {
     connectionConfig,
     openLeadInChat,
     retryLeadDispatch,
+    retryAllDlqLeads,
     setActiveTab,
   } = useGarimpo();
+
+  const [recoveringDlq, setRecoveringDlq] = useState(false);
+
+  const handleRecoverAllDlq = async () => {
+    setRecoveringDlq(true);
+    try {
+      await retryAllDlqLeads();
+    } finally {
+      setRecoveringDlq(false);
+    }
+  };
 
   const failedLeads = leads.filter((l) => Boolean(l.dispatchError));
   const hasTelemetryAlerts =
@@ -179,25 +194,51 @@ export function DashboardPage() {
           </div>
 
           {failedLeads.length > 0 && (
-            <div className="divide-y divide-[#332A1C] rounded-md border border-[#332A1C] bg-[#1B1813]">
-              {failedLeads.slice(0, 4).map((lead) => (
-                <div
-                  key={lead.id}
-                  className="px-3 py-2 flex items-center justify-between gap-3 text-xs"
+            <div className="space-y-2">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-[#B4B4B2]">
+                <span>
+                  {failedLeads.length} lead(s) parado(s) na fila de erros (DLQ) após falha de envio.
+                  Eles não foram perdidos — clique ao lado para devolver todos para &ldquo;Na Fila&rdquo;.
+                </span>
+                <button
+                  type="button"
+                  disabled={recoveringDlq}
+                  onClick={() => void handleRecoverAllDlq()}
+                  className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-md bg-[#EBEBEB] hover:bg-white disabled:opacity-50 text-[#191919] font-medium text-xs shrink-0 transition-colors cursor-pointer"
                 >
-                  <div className="min-w-0">
-                    <span className="font-medium text-[#EFEFEF]">{lead.companyName}</span>
-                    <span className="text-[#9B9A97] ml-2 truncate">{lead.dispatchError}</span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => void retryLeadDispatch(lead.id)}
-                    className="px-2.5 py-1 rounded bg-white/[0.08] hover:bg-white/[0.14] text-[#EFEFEF] shrink-0 cursor-pointer"
+                  {recoveringDlq ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <RotateCcw className="w-3.5 h-3.5" />
+                  )}
+                  Recuperar todos ({failedLeads.length}) para a fila
+                </button>
+              </div>
+              <div className="divide-y divide-[#332A1C] rounded-md border border-[#332A1C] bg-[#1B1813]">
+                {failedLeads.slice(0, 4).map((lead) => (
+                  <div
+                    key={lead.id}
+                    className="px-3 py-2 flex items-center justify-between gap-3 text-xs"
                   >
-                    Tentar novamente
-                  </button>
-                </div>
-              ))}
+                    <div className="min-w-0">
+                      <span className="font-medium text-[#EFEFEF]">{lead.companyName}</span>
+                      <span className="text-[#9B9A97] ml-2 truncate">{lead.dispatchError}</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void retryLeadDispatch(lead.id)}
+                      className="px-2.5 py-1 rounded bg-white/[0.08] hover:bg-white/[0.14] text-[#EFEFEF] shrink-0 cursor-pointer"
+                    >
+                      Tentar novamente
+                    </button>
+                  </div>
+                ))}
+                {failedLeads.length > 4 && (
+                  <div className="px-3 py-1.5 text-[11px] text-[#8A8985]">
+                    + {failedLeads.length - 4} outro(s) lead(s) aguardando recuperação em lote.
+                  </div>
+                )}
+              </div>
             </div>
           )}
         </div>

@@ -85,19 +85,34 @@ async def _execute_prospecting_pipeline(
     exhausted = bool(getattr(prospecting_service, 'last_feed_exhausted', False))
 
     if candidates:
-        if on_progress:
-            await on_progress(
-                48,
-                'whatsapp',
-                f'Verificando WhatsApp ativo para {len(candidates)} empresas inéditas...',
-            )
-        wa_map = await evolution_service.check_whatsapp_numbers(
-            [c.phone for c in candidates]
-        )
-        for c in candidates:
-            variants = brazil_phone_variants(c.phone)
-            matched = [wa_map[v] for v in variants if v in wa_map]
-            c.has_whatsapp = any(matched) if matched else True
+        if payload.verify_whatsapp:
+            if on_progress:
+                await on_progress(
+                    48,
+                    'whatsapp',
+                    f'Verificando WhatsApp ativo para {len(candidates)} empresas inéditas (em micro-lotes)...',
+                )
+            wa_map: dict[str, bool] = {}
+            chunk_size = 15
+            phones = [c.phone for c in candidates]
+            for idx in range(0, len(phones), chunk_size):
+                chunk = phones[idx : idx + chunk_size]
+                wa_map.update(await evolution_service.check_whatsapp_numbers(chunk))
+                if idx + chunk_size < len(phones):
+                    await asyncio.sleep(0.4)
+            for c in candidates:
+                variants = brazil_phone_variants(c.phone)
+                matched = [wa_map[v] for v in variants if v in wa_map]
+                c.has_whatsapp = any(matched) if matched else True
+        else:
+            if on_progress:
+                await on_progress(
+                    48,
+                    'whatsapp',
+                    'Modo anti-ban ativo: validação de WhatsApp ocorrerá 1 a 1 antes do envio...',
+                )
+            for c in candidates:
+                c.has_whatsapp = True
 
         if payload.audit_websites:
             if on_progress:

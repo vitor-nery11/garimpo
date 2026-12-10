@@ -23,6 +23,9 @@ OUTGOING_MARKER_PREFIX = 'garimpo:outgoing:'
 WA_STATUS_CACHE_KEY = 'garimpo:cache:wa_status'
 EVENTS_CHANNEL = 'garimpo:events'
 PROSPECTING_JOB_PREFIX = 'garimpo:prospecting:job:'
+CIRCUIT_FAILURES_KEY = 'garimpo:circuit:evo_failures'
+LAST_GLOBAL_SEND_AT_KEY = 'garimpo:anti_ban:last_global_send_at'
+BATCH_SENT_COUNT_KEY = 'garimpo:anti_ban:batch_sent_count'
 
 INCOMPLETE_TRAILING_WORDS = (
     'mas',
@@ -320,4 +323,37 @@ class RedisService:
             return data if isinstance(data, dict) else None
         except Exception:
             return None
+
+    # ------------------------------------------------------------------
+    # 8. Blindagem Anti-Ban (Circuit Breaker, espaçamento global e cooldown)
+    # ------------------------------------------------------------------
+    async def record_circuit_failure(self, ttl_seconds: int = 600) -> int:
+        val = int(await self.client.incr(CIRCUIT_FAILURES_KEY))
+        await self.client.expire(CIRCUIT_FAILURES_KEY, ttl_seconds)
+        return val
+
+    async def reset_circuit_failures(self) -> None:
+        await self.client.delete(CIRCUIT_FAILURES_KEY)
+
+    async def record_global_send(self) -> None:
+        await self.client.set(LAST_GLOBAL_SEND_AT_KEY, str(time.time()), ex=3600)
+
+    async def seconds_until_global_send_allowed(self, min_gap_seconds: int = 45) -> int:
+        raw = await self.client.get(LAST_GLOBAL_SEND_AT_KEY)
+        if not raw:
+            return 0
+        try:
+            elapsed = time.time() - float(raw)
+            remaining = int(min_gap_seconds - elapsed)
+            return max(0, remaining)
+        except Exception:
+            return 0
+
+    async def increment_batch_send_count(self) -> int:
+        val = int(await self.client.incr(BATCH_SENT_COUNT_KEY))
+        await self.client.expire(BATCH_SENT_COUNT_KEY, 60 * 60 * 6)
+        return val
+
+    async def reset_batch_send_count(self) -> None:
+        await self.client.delete(BATCH_SENT_COUNT_KEY)
 

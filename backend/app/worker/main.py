@@ -25,6 +25,7 @@ from app.services.followup_service import (
     is_followup_due,
     send_followup_to_lead,
 )
+from app.services.prospecting_service import brazil_phone_variants
 from app.services.redis_service import RedisService
 from app.worker.reconciler import reconcile_queued_leads
 from app.worker.templates import (
@@ -62,6 +63,76 @@ __all__ = [
 
 logger = logging.getLogger('garimpo.worker')
 
+GLOBAL_MIN_SEND_GAP_SECONDS = 45
+BATCH_COOLDOWN_EVERY_N_SENDS = 7
+BATCH_COOLDOWN_MIN_SECONDS = 720
+BATCH_COOLDOWN_MAX_SECONDS = 1080
+CIRCUIT_BREAKER_MAX_CONSECUTIVE_FAILURES = 5
+
+
+async def _trip_circuit_breaker(
+    redis_service: RedisService, *, reason: str, message: str
+) -> None:
+    """Immediately pause the Worker and alert the frontend so leads are never dumped into DLQ."""
+    await redis_service.set_worker_running(False)
+    await redis_service.invalidate_wa_status_cache()
+    await redis_service.reset_circuit_failures()
+    await redis_service.publish_event(
+        'circuit_breaker_tripped',
+        {'reason': reason, 'message': message},
+    )
+    logger.error(
+        'Circuit Breaker acionado (%s): %s',
+        reason,
+        message,
+        extra={'event': 'circuit_breaker_tripped', 'reason': reason},
+    )
+
+
+async def _ensure_wa_connected_or_trip_breaker(
+    redis_service: RedisService, evolution_service: EvolutionService
+) -> bool:
+    cached = await redis_service.get_cached_wa_status()
+    if cached is not None and 'connected' in cached:
+        connected = bool(cached['connected'])
+    else:
+        wa_status = await evolution_service.get_connection_state()
+        connected = bool(wa_status.connected)
+        await redis_service.set_cached_wa_status(
+            wa_status.model_dump(), ttl_seconds=15
+        )
+    if not connected:
+        await _trip_circuit_breaker(
+            redis_service,
+            reason='whatsapp_disconnected',
+            message=(
+                'Disparos pausados automaticamente: WhatsApp desconectado na Evolution API. '
+                'Reconecte antes de retomar para evitar erros em cascata.'
+            ),
+        )
+        return False
+    return True
+
+
+async def _compute_next_send_delay(redis_service: RedisService, brain) -> int:
+    batch_count = await redis_service.increment_batch_send_count()
+    if batch_count >= BATCH_COOLDOWN_EVERY_N_SENDS:
+        await redis_service.reset_batch_send_count()
+        cooldown = random.randint(
+            BATCH_COOLDOWN_MIN_SECONDS, BATCH_COOLDOWN_MAX_SECONDS
+        )
+        logger.info(
+            'Pausa humanizada de lote atingida (%s envios). Descansando %ss.',
+            batch_count,
+            cooldown,
+            extra={'event': 'batch_cooldown', 'batch_count': batch_count, 'delay': cooldown},
+        )
+        return cooldown
+
+    min_s = max(10, int(brain.min_interval_sec or 60))
+    max_s = max(min_s, int(brain.max_interval_sec or 240))
+    return random.randint(min_s, max_s)
+
 
 async def process_one_dispatch(
     *,
@@ -69,10 +140,15 @@ async def process_one_dispatch(
     redis_service: RedisService,
     evolution_service: EvolutionService,
     tz_name: str = 'America/Sao_Paulo',
+    min_global_gap_sec: int = GLOBAL_MIN_SEND_GAP_SECONDS,
 ) -> int:
     """Process at most 1 queued lead and return the anti-ban delay in seconds."""
     if not await redis_service.is_worker_running():
         return 5
+
+    gap = await redis_service.seconds_until_global_send_allowed(min_global_gap_sec)
+    if gap > 0:
+        return gap
 
     async with session_factory() as db:
         brain = await get_or_create_brain_settings(db)
@@ -89,6 +165,9 @@ async def process_one_dispatch(
                 extra={'event': 'daily_limit_reached', 'limit': brain.max_daily_messages},
             )
             return 60
+
+        if not await _ensure_wa_connected_or_trip_breaker(redis_service, evolution_service):
+            return 30
 
         lead_id = await redis_service.dequeue_lead()
         if not lead_id:
@@ -114,12 +193,56 @@ async def process_one_dispatch(
             if not templates:
                 return 10
 
+            # Anti-ban: validate 1 phone just-in-time right before sending instead of bulk bursts
+            wa_map = await evolution_service.check_whatsapp_numbers([lead.phone])
+            variants = brazil_phone_variants(lead.phone)
+            matched = [wa_map[v] for v in variants if v in wa_map]
+            if matched and not any(matched):
+                lead.stage = 'sem_interesse'
+                lead.ai_active = False
+                lead.dispatch_error = 'Número sem WhatsApp ativo (validado antes do envio).'
+                await db.commit()
+                await redis_service.publish_event(
+                    'lead_updated',
+                    {'lead_id': lead.id, 'stage': 'sem_interesse', 'reason': 'no_whatsapp'},
+                )
+                logger.info(
+                    'Lead %s (%s) sem WhatsApp ativo — pulado antes do envio.',
+                    lead.company_name,
+                    lead.phone,
+                    extra={'event': 'dispatch_skipped_no_wa', 'lead_id': lead.id},
+                )
+                return 2
+
             text = choose_first_message(lead, templates, sent_today)
 
             await redis_service.mark_outgoing_message(lead.id, text)
             sent_ok = await evolution_service.send_text_message(lead.phone, text)
             if not sent_ok:
                 await redis_service.increment_daily_stat('evolution_errors', 1)
+                consecutive = await redis_service.record_circuit_failure()
+                await redis_service.invalidate_wa_status_cache()
+                live_status = await evolution_service.get_connection_state()
+
+                if (
+                    not live_status.connected
+                    or consecutive >= CIRCUIT_BREAKER_MAX_CONSECUTIVE_FAILURES
+                ):
+                    await redis_service.enqueue_lead(lead.id)
+                    reason = (
+                        'whatsapp_disconnected'
+                        if not live_status.connected
+                        else 'consecutive_evolution_failures'
+                    )
+                    msg = (
+                        'WhatsApp desconectou durante o disparo — Worker pausado automaticamente '
+                        'para proteger os leads da fila.'
+                        if not live_status.connected
+                        else f'Worker pausado automaticamente após {consecutive} falhas seguidas na Evolution API.'
+                    )
+                    await _trip_circuit_breaker(redis_service, reason=reason, message=msg)
+                    return 30
+
                 retry_key = f'garimpo:dispatch:retries:{lead.id}'
                 retries = int(await redis_service.client.incr(retry_key))
                 await redis_service.client.expire(retry_key, 600)
@@ -162,6 +285,8 @@ async def process_one_dispatch(
                 return 10
 
             await redis_service.client.delete(f'garimpo:dispatch:retries:{lead.id}')
+            await redis_service.reset_circuit_failures()
+            await redis_service.record_global_send()
 
             now = datetime.now(timezone.utc)
             db.add(Message(lead_id=lead.id, sender='ai', text=text, created_at=now))
@@ -173,9 +298,7 @@ async def process_one_dispatch(
 
             await redis_service.increment_daily_stat('sent', 1)
 
-            min_s = max(10, brain.min_interval_sec)
-            max_s = max(min_s, brain.max_interval_sec)
-            delay = random.randint(min_s, max_s)
+            delay = await _compute_next_send_delay(redis_service, brain)
             await redis_service.set_next_dispatch_at(time.time() + delay)
             await redis_service.publish_event(
                 'lead_dispatched',
@@ -335,13 +458,71 @@ async def process_ready_debounces(
                         lead.company_name,
                         extra={'event': 'lead_wrong_channel', 'lead_id': lead.id},
                     )
-                elif decision.action == 'ignore':
+                elif decision.action == 'close_polite':
+                    if decision.reply_text:
+                        await redis_service.mark_outgoing_message(
+                            lead.id, decision.reply_text
+                        )
+                        sent_ok = await evolution_service.send_text_message(
+                            lead.phone, decision.reply_text
+                        )
+                        if sent_ok:
+                            db.add(
+                                Message(
+                                    lead_id=lead.id,
+                                    sender='ai',
+                                    text=decision.reply_text,
+                                    created_at=now,
+                                )
+                            )
+                            await redis_service.increment_daily_stat('sent', 1)
+                            await redis_service.record_global_send()
+                            await redis_service.reset_circuit_failures()
+                            await redis_service.publish_event(
+                                'message_sent', {'lead_id': lead.id, 'sender': 'ai'}
+                            )
+                    lead.stage = 'sem_interesse'
+                    lead.ai_active = False
+                    lead.last_message_at = now
+                    await db.commit()
+                    await redis_service.publish_event(
+                        'lead_updated',
+                        {
+                            'lead_id': lead.id,
+                            'stage': 'sem_interesse',
+                            'reason': decision.reason,
+                        },
+                    )
                     logger.info(
-                        'Auto-resposta de ausência/fila detectada para %s (%s) — mantendo IA ativa.',
+                        'Encerramento educado / opt-out acionado pela IA para %s (%s).',
                         lead.company_name,
                         decision.reason,
-                        extra={'event': 'auto_reply_ignored', 'lead_id': lead.id},
+                        extra={'event': 'ai_close_polite', 'lead_id': lead.id},
                     )
+                elif decision.action == 'ignore':
+                    if decision.reason == 'bot_loop_or_deadend_ivr':
+                        lead.ai_active = False
+                        await db.commit()
+                        await redis_service.publish_event(
+                            'lead_updated',
+                            {
+                                'lead_id': lead.id,
+                                'ai_active': False,
+                                'reason': decision.reason,
+                            },
+                        )
+                        logger.warning(
+                            'Loop de bot/URA sem saída detectado para %s — IA pausada automaticamente.',
+                            lead.company_name,
+                            extra={'event': 'bot_loop_paused', 'lead_id': lead.id},
+                        )
+                    else:
+                        logger.info(
+                            'Auto-resposta de ausência/fila detectada para %s (%s) — mantendo IA ativa.',
+                            lead.company_name,
+                            decision.reason,
+                            extra={'event': 'auto_reply_ignored', 'lead_id': lead.id},
+                        )
                 elif decision.reply_text:
                     await redis_service.mark_outgoing_message(lead.id, decision.reply_text)
                     sent_ok = await evolution_service.send_text_message(
@@ -374,6 +555,8 @@ async def process_ready_debounces(
                             )
                         continue
 
+                    await redis_service.reset_circuit_failures()
+                    await redis_service.record_global_send()
                     db.add(
                         Message(
                             lead_id=lead.id,
@@ -409,10 +592,15 @@ async def process_one_followup(
     evolution_service: EvolutionService,
     tz_name: str = 'America/Sao_Paulo',
     now: datetime | None = None,
+    min_global_gap_sec: int = GLOBAL_MIN_SEND_GAP_SECONDS,
 ) -> int:
     """Process at most 1 follow-up (queued manually or automatic next-day track). Returns anti-ban delay or 0 if idle."""
     if not await redis_service.is_worker_running():
         return 0
+
+    gap = await redis_service.seconds_until_global_send_allowed(min_global_gap_sec)
+    if gap > 0:
+        return gap
 
     now_utc = now or datetime.now(timezone.utc)
     async with session_factory() as db:
@@ -424,6 +612,9 @@ async def process_one_followup(
 
         sent_today = await redis_service.get_daily_stat('sent')
         if sent_today >= brain.max_daily_messages:
+            return 0
+
+        if not await _ensure_wa_connected_or_trip_breaker(redis_service, evolution_service):
             return 0
 
         # 1. Check manually enqueued follow-up batch first
@@ -517,11 +708,32 @@ async def process_one_followup(
                 evolution_service=evolution_service,
             )
             if not sent_ok:
+                consecutive = await redis_service.record_circuit_failure()
+                await redis_service.invalidate_wa_status_cache()
+                live_status = await evolution_service.get_connection_state()
+                if (
+                    not live_status.connected
+                    or consecutive >= CIRCUIT_BREAKER_MAX_CONSECUTIVE_FAILURES
+                ):
+                    if is_manual_queue:
+                        await redis_service.enqueue_followup(target_lead_id)
+                    await _trip_circuit_breaker(
+                        redis_service,
+                        reason=(
+                            'whatsapp_disconnected'
+                            if not live_status.connected
+                            else 'consecutive_evolution_failures'
+                        ),
+                        message=(
+                            'Worker pausado automaticamente durante o follow-up porque o WhatsApp desconectou.'
+                            if not live_status.connected
+                            else f'Worker pausado automaticamente após {consecutive} falhas seguidas no follow-up.'
+                        ),
+                    )
+                    return 30
                 return 15
 
-            min_s = max(10, brain.min_interval_sec)
-            max_s = max(min_s, brain.max_interval_sec)
-            delay = random.randint(min_s, max_s)
+            delay = await _compute_next_send_delay(redis_service, brain)
             await redis_service.set_next_dispatch_at(time.time() + delay)
             return delay
         finally:

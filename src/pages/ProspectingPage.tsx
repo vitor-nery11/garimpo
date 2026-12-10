@@ -117,6 +117,7 @@ export function ProspectingPage() {
   const [onlyHot, setOnlyHot] = useState<boolean>(false);
   const [auditWebsites, setAuditWebsites] = useState<boolean>(true);
   const [skipAlreadyContacted, setSkipAlreadyContacted] = useState<boolean>(true);
+  const [verifyWhatsapp, setVerifyWhatsapp] = useState<boolean>(false);
 
   const matchingTerritory = useMemo(() => {
     const cNorm = normalizeTerritoryText(city, true);
@@ -222,6 +223,7 @@ export function ProspectingPage() {
       onlyHot,
       auditWebsites,
       skipAlreadyContacted,
+      verifyWhatsapp,
     });
   };
 
@@ -234,6 +236,7 @@ export function ProspectingPage() {
       onlyHot,
       auditWebsites,
       skipAlreadyContacted: true,
+      verifyWhatsapp,
     });
   };
 
@@ -252,6 +255,7 @@ export function ProspectingPage() {
       onlyHot: item.onlyHot,
       auditWebsites,
       skipAlreadyContacted,
+      verifyWhatsapp,
     });
   };
 
@@ -455,6 +459,20 @@ export function ProspectingPage() {
               />
               <Globe className="w-3.5 h-3.5 text-[#7BB5E8]" />
               <span>Auditar sites fracos (fora do ar / sem HTTPS)</span>
+            </label>
+
+            <label
+              className="inline-flex items-center gap-2 text-xs text-[#9B9A97] cursor-pointer select-none"
+              title="Anti-ban: desmarcado por padrão para evitar rajadas de consulta na Evolution API. Cada número é validado 1 a 1 segundos antes do envio."
+            >
+              <input
+                type="checkbox"
+                checked={verifyWhatsapp}
+                onChange={(e) => setVerifyWhatsapp(e.target.checked)}
+                className="w-3.5 h-3.5 rounded accent-[#DFAB01] cursor-pointer"
+              />
+              <MessageCircle className="w-3.5 h-3.5 text-[#9B9A97]" />
+              <span>Validar WhatsApp em lote na busca (maior risco)</span>
             </label>
           </div>
 

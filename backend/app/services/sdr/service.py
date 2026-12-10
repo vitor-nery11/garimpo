@@ -14,7 +14,9 @@ from app.services.sdr.guards import (
     WRONG_CHANNEL_HEURISTIC_PHRASES,
     WRONG_CHANNEL_TOOL_SCHEMA,
     detect_ivr_commercial_option,
+    detect_polite_rejection,
     is_away_or_wait_auto_reply,
+    is_bot_loop_or_deadend_ivr,
     merge_conversation_turns,
 )
 from app.services.sdr.prompts import _build_gemini_contents, build_system_prompt
@@ -34,7 +36,30 @@ class AiSdrService:
         provider: str,
         api_key: str,
     ) -> AiDecision:
-        # Do not duplicate outreach when WhatsApp Business sends an automated away/waiting-queue reply
+        # 1. Hard opt-out or polite rejection ("já temos empresa responsável / não temos interesse")
+        #    NEVER insist after a polite refusal — prevents WhatsApp spam reports!
+        is_rejected, goodbye_text, rej_reason = detect_polite_rejection(
+            history, seed=sum(ord(c) for c in (lead.id or '0')[:6])
+        )
+        if is_rejected:
+            return AiDecision(
+                action='close_polite',
+                reply_text=goodbye_text,
+                reason=rej_reason,
+                provider_used='anti_ban_guard',
+                model_used='rule',
+            )
+
+        # 2. Bot-vs-bot loop or dead-end IVR menu (e.g. "não entendi sua resposta" or 1-Clínica/2-Lab)
+        if is_bot_loop_or_deadend_ivr(history):
+            return AiDecision(
+                action='ignore',
+                reason='bot_loop_or_deadend_ivr',
+                provider_used='anti_ban_guard',
+                model_used='rule',
+            )
+
+        # 3. Do not duplicate outreach when WhatsApp Business sends an automated away/waiting-queue reply
         if is_away_or_wait_auto_reply(history, handoff_triggers=brain.handoff_triggers):
             return AiDecision(
                 action='ignore',
@@ -43,7 +68,7 @@ class AiSdrService:
                 model_used='rule',
             )
 
-        # Numbered WhatsApp IVR menu (e.g. "5 - Quero apresentar meu serviço") -> reply with ONLY the digit
+        # 4. Numbered WhatsApp IVR menu (e.g. "5 - Quero apresentar meu serviço") -> reply with ONLY the digit
         ivr_digit = detect_ivr_commercial_option(history)
         if ivr_digit is not None:
             return AiDecision(

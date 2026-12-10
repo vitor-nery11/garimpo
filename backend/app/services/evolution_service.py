@@ -1,6 +1,7 @@
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 import logging
+import random
 
 import httpx
 
@@ -160,13 +161,15 @@ class EvolutionService:
         return {phone: True for phone in phones}
 
     async def send_text_message(self, phone: str, text: str) -> bool:
-        """Send a WhatsApp text message through Evolution API."""
+        """Send a WhatsApp text message through Evolution API with human-like typing delay."""
         url = f'{self.base_url}/message/sendText/{self.instance}'
-        payload = {'number': phone, 'text': text, 'delay': 1200}
+        # Realistic typing duration proportional to message length (2.5s–12s, never fixed 1.2s)
+        typing_ms = min(12000, max(2500, int(len(text or '') * random.uniform(35.0, 55.0))))
+        payload = {'number': phone, 'text': text, 'delay': typing_ms}
         try:
-            async with self._client(timeout=15.0) as client:
+            async with self._client(timeout=20.0) as client:
                 resp = await client.post(
-                    url, headers=self._headers(), json=payload, timeout=15.0
+                    url, headers=self._headers(), json=payload, timeout=20.0
                 )
                 if resp.status_code in (200, 201):
                     return True

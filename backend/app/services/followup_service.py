@@ -44,6 +44,26 @@ FOLLOWUP_STEP1_VARIATIONS_ORG = (
         'Oi! Só passando pra ver se conseguiram dar uma olhada na minha mensagem anterior sobre '
         'captação de clientes pelo Google. Sem pressa alguma, me avisa se faz sentido conversarmos!'
     ),
+    (
+        'Olá, pessoal! Sei que o WhatsApp aí da {nome_empresa} deve ser bem movimentado. '
+        'Caso tenha ficado lá embaixo, me diz se faz sentido falarmos sobre a presença de vocês no Google.'
+    ),
+    (
+        'Oi, tudo certo por aí em {cidade}? Só resgatando meu contato anterior sobre o Google Maps '
+        '— se não for prioridade agora, sem problema nenhum, é só me avisar.'
+    ),
+    (
+        'Olá! Queria apenas confirmar se chegou minha mensagem anterior pro pessoal da {nome_empresa}. '
+        'Hoje vocês olham pra novos clientes vindos do Google ou preferem focar só nas indicações?'
+    ),
+    (
+        'Oi! Passando rapidinho só pra não deixar o assunto perdido aqui. '
+        'Se fizer sentido melhorar o perfil de vocês no Google em {cidade}, me dá um alô!'
+    ),
+    (
+        'Olá, tudo bem? Retomando sem compromisso a mensagem anterior — sei que a semana passa voando. '
+        'Vale trocarmos 2 minutinhos sobre captação pelo Google ou deixamos pra outra hora?'
+    ),
 )
 
 FOLLOWUP_STEP1_VARIATIONS_SOLO = (
@@ -57,7 +77,19 @@ FOLLOWUP_STEP1_VARIATIONS_SOLO = (
     ),
     (
         'Oi, {nome_empresa}! Só passando pra ver se conseguiu dar uma olhada na minha mensagem '
-        'sobre captação de clientes pelo Google. Sem pressa alguma, me avisa se faz sentido!'
+        'anterior sobre captação de clientes pelo Google. Sem pressa alguma, me avisa se faz sentido!'
+    ),
+    (
+        'Olá, {nome_empresa}, tudo certo? Sei que a agenda deve ser bem corrida em {cidade}. '
+        'Se não for prioridade agora mexer no perfil do Google, sem problema nenhum — é só me dizer.'
+    ),
+    (
+        'Oi, {nome_empresa}! Só resgatando meu contato anterior pra não ficar perdido no seu WhatsApp. '
+        'Faz sentido conversarmos rapidinho sobre atrair mais contatos do Google?'
+    ),
+    (
+        'Olá, {nome_empresa}! Passando rapidinho sem compromisso: você chegou a ver minha mensagem '
+        'anterior sobre o Google Maps ou prefere deixar esse assunto pra um outro momento?'
     ),
 )
 
@@ -72,7 +104,14 @@ FOLLOWUP_BREAKUP_VARIATIONS = (
         'pra não incomodar. Se algum dia quiser fortalecer a presença da {nome_empresa} no Google, '
         'fico à disposição. Sucesso!'
     ),
+    (
+        'Olá! Como não tive retorno, vou encerrar o acompanhamento por aqui pra respeitar seu tempo. '
+        'Qualquer dia que quiser conversar sobre captação pelo Google em {cidade}, é só chamar. Abraço!'
+    ),
 )
+
+# Avoid auto-blasting very stale leads (> 7 days silent) which increases WhatsApp spam reports
+FOLLOWUP_MAX_AUTO_AGE_DAYS = 7
 
 
 def _as_utc(dt: datetime | None) -> datetime | None:
@@ -144,8 +183,9 @@ def is_followup_due(
     brain: BrainSettings,
     tz_name: str = 'America/Sao_Paulo',
     now: datetime | None = None,
+    enforce_max_age: bool = True,
 ) -> bool:
-    """Next-day rule: leads with no human reply by end of day enter follow-up on the next calendar day."""
+    """Next-day rule: leads with no human reply by end of day enter follow-up on the next calendar day (capped at 7d age)."""
     now_utc = _as_utc(now) or datetime.now(timezone.utc)
     ref_utc = _as_utc(last_outbound_dt) or now_utc
     tz = ZoneInfo(tz_name)
@@ -154,6 +194,10 @@ def is_followup_due(
 
     elapsed_hours = max(0.0, (now_utc - ref_utc).total_seconds() / 3600.0)
     delay_hours = max(4, int(brain.followup_delay_hours or 24))
+
+    # Anti-ban guard: never auto-follow-up very old leads (> 7 days silent) — high spam-report risk
+    if enforce_max_age and elapsed_hours > FOLLOWUP_MAX_AUTO_AGE_DAYS * 24:
+        return False
 
     # Never send two outbound follow-ups on the same calendar day
     if today_local <= ref_local_date and bool(brain.followup_next_day):
@@ -342,6 +386,8 @@ async def send_followup_to_lead(
     await db.commit()
 
     await redis_service.increment_daily_stat('sent', 1)
+    await redis_service.record_global_send()
+    await redis_service.reset_circuit_failures()
     await redis_service.publish_event(
         'followup_sent',
         {

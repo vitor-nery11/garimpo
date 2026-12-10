@@ -61,7 +61,7 @@ class BrainTestChatRequest(BaseModel):
 
 
 class BrainTestChatResponse(BaseModel):
-    action: Literal['reply', 'handoff', 'wrong_channel', 'ignore']
+    action: Literal['reply', 'handoff', 'wrong_channel', 'ignore', 'close_polite']
     reply_text: str | None = None
     handoff_summary: str | None = None
     reason: str | None = None

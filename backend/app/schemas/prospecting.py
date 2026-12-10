@@ -16,6 +16,7 @@ class ProspectingSearchRequest(BaseModel):
     only_hot: bool = False
     audit_websites: bool = False
     skip_already_contacted: bool = True
+    verify_whatsapp: bool = True
 
 
 class ProspectingCandidateOut(BaseModel):

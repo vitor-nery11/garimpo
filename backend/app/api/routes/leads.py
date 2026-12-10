@@ -170,6 +170,48 @@ async def sync_whatsapp_messages(
     }
 
 
+@router.post('/retry-all-dlq', response_model=dict[str, object])
+async def retry_all_dlq_leads(
+    db: AsyncSession = Depends(get_db),
+    redis_service: RedisService = Depends(get_redis_service),
+) -> dict[str, object]:
+    """Recover all leads currently stuck in DLQ (dispatch_error != None) back into the dispatch queue."""
+    res = await db.execute(
+        select(Lead).where(Lead.dispatch_error.is_not(None))
+    )
+    failed_leads = list(res.scalars().all())
+    if not failed_leads:
+        return {'recovered_count': 0, 'lead_ids': []}
+
+    queued = set(await redis_service.queued_lead_ids())
+    recovered_ids: list[str] = []
+    for lead in failed_leads:
+        lead.dispatch_error = None
+        lead.dispatch_attempts = 0
+        lead.stage = 'na_fila'
+        lead.ai_active = True
+        recovered_ids.append(lead.id)
+
+    await db.commit()
+
+    for lead_id in recovered_ids:
+        await redis_service.client.delete(f'garimpo:dispatch:retries:{lead_id}')
+        if lead_id not in queued:
+            await redis_service.enqueue_lead(lead_id)
+
+    await redis_service.reset_circuit_failures()
+    await redis_service.publish_event(
+        'dlq_recovered',
+        {'recovered_count': len(recovered_ids), 'lead_ids': recovered_ids},
+    )
+    logger.info(
+        'Recuperação em lote da DLQ concluída: %s leads devolvidos para na_fila.',
+        len(recovered_ids),
+        extra={'event': 'dlq_recovered', 'count': len(recovered_ids)},
+    )
+    return {'recovered_count': len(recovered_ids), 'lead_ids': recovered_ids}
+
+
 @router.get('', response_model=list[LeadOut])
 async def list_leads(
     stage: str | None = Query(default=None),

@@ -52,6 +52,7 @@ export function useGarimpoEvents({ enabled, onEvent }: UseGarimpoEventsOptions) 
           parsed.type === 'lead_updated' ||
           parsed.type === 'lead_deleted' ||
           parsed.type === 'lead_requeued' ||
+          parsed.type === 'dlq_recovered' ||
           parsed.type === 'leads_enqueued' ||
           parsed.type === 'dispatch_failed' ||
           parsed.type === 'whatsapp_synced' ||
@@ -65,7 +66,10 @@ export function useGarimpoEvents({ enabled, onEvent }: UseGarimpoEventsOptions) 
           void queryClient.invalidateQueries({ queryKey: ['followups'] });
         } else if (parsed.type === 'prospecting_completed') {
           void queryClient.invalidateQueries({ queryKey: ['territory-coverage'] });
-        } else if (parsed.type === 'worker_toggled') {
+        } else if (
+          parsed.type === 'worker_toggled' ||
+          parsed.type === 'circuit_breaker_tripped'
+        ) {
           void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
         }
       } catch {

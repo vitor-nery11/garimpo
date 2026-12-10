@@ -74,6 +74,7 @@ export interface ProspectingSearchOptions {
   onlyHot?: boolean;
   auditWebsites?: boolean;
   skipAlreadyContacted?: boolean;
+  verifyWhatsapp?: boolean;
 }
 
 export interface DismissedProspect {

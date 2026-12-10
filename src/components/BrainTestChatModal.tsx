@@ -215,13 +215,30 @@ export function BrainTestChatModal({
               timeLabel: nowLabel(),
             },
           ]);
+        } else if (res.action === 'close_polite') {
+          setHandedOff(true);
+          setMessages((prev) => [
+            ...prev,
+            {
+              id: `sim-close-${Date.now()}`,
+              sender: 'ai',
+              text: res.reply_text
+                ? `${res.reply_text}\n\n[Anti-Ban: conversa encerrada automaticamente e lead movido para "Sem interesse".]`
+                : '[Anti-Ban: opt-out explícito detectado — silêncio imediato e lead movido para "Sem interesse".]',
+              timeLabel: nowLabel(),
+            },
+          ]);
         } else if (res.action === 'ignore') {
+          const isBotLoop = res.reason === 'bot_loop_or_deadend_ivr';
+          if (isBotLoop) setHandedOff(true);
           setMessages((prev) => [
             ...prev,
             {
               id: `sim-ignore-${Date.now()}`,
               sender: 'ai',
-              text: '[Silêncio automático: mensagem de ausência/fila detectada — a IA continua ativa aguardando um humano responder.]',
+              text: isBotLoop
+                ? '[Anti-Ban: loop de bot/URA sem saída detectado — silêncio imediato e IA pausada neste contato.]'
+                : '[Silêncio automático: mensagem de ausência/fila detectada — a IA continua ativa aguardando um humano responder.]',
               timeLabel: nowLabel(),
             },
           ]);

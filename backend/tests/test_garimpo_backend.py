@@ -1895,6 +1895,277 @@ async def test_followup_next_day_cadence_bot_silence_worker_and_dismiss(test_env
         assert id_no_reply not in ids_after
 
 
+@pytest.mark.asyncio
+async def test_antiban_v2_shields_and_batch_dlq_recovery(test_env, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    from app.models.lead import BrainSettings, Lead, Message
+    from app.services.followup_service import is_followup_due
+    from app.services.sdr import detect_polite_rejection, is_bot_loop_or_deadend_ivr
+    from app.worker.main import (
+        BATCH_COOLDOWN_EVERY_N_SENDS,
+        BATCH_COOLDOWN_MIN_SECONDS,
+        _compute_next_send_delay,
+    )
+
+    app = test_env['app']
+    session_factory = test_env['session_factory']
+    redis_service: RedisService = test_env['redis_service']
+    evolution_mock = test_env['evolution_mock']
+    transport = ASGITransport(app=app)
+    now = datetime.now(timezone.utc)
+
+    # 1. Exact Médico Center dead-end 2-option IVR + bot error loop -> silence + AI paused
+    lead_ivr = Lead(
+        id='lead-ivr-1',
+        company_name='Médico Center',
+        niche='Clínica Médica',
+        city='Ilhéus',
+        phone='5573999110001',
+        diagnostic='sem_site',
+    )
+    hist_ivr = [
+        Message(id='m1', lead_id='lead-ivr-1', sender='ai', text='Olá! Vi vocês no Google.', created_at=now),
+        Message(
+            id='m2',
+            lead_id='lead-ivr-1',
+            sender='lead',
+            text='Olá! Escolha uma opção:\n1 - Clínica\n2 - Laboratório',
+            created_at=now + timedelta(seconds=2),
+        ),
+    ]
+    assert is_bot_loop_or_deadend_ivr(hist_ivr) is True
+
+    hist_bot_err = [
+        Message(id='e1', lead_id='lead-ivr-1', sender='ai', text='Olá!', created_at=now),
+        Message(
+            id='e2',
+            lead_id='lead-ivr-1',
+            sender='lead',
+            text='Desculpe, não entendi sua resposta. Digite apenas o número da opção.',
+            created_at=now + timedelta(seconds=5),
+        ),
+    ]
+    assert is_bot_loop_or_deadend_ivr(hist_bot_err) is True
+
+    svc = AiSdrService()
+    brain = BrainSettings(
+        persona_prompt='SDR',
+        problem_solved='Sites',
+        common_objections='',
+        handoff_triggers='preço, reunião',
+        templates=[],
+        min_interval_sec=60,
+        max_interval_sec=240,
+    )
+    dec_ivr = await svc.evaluate_conversation(
+        lead=lead_ivr, history=hist_ivr, brain=brain, provider='gemini', api_key=''
+    )
+    assert dec_ivr.action == 'ignore'
+    assert dec_ivr.reason == 'bot_loop_or_deadend_ivr'
+
+    # 2. Polite rejection (Odontoface / Clínica AMA) -> close_polite with 1 short goodbye
+    hist_reject = [
+        Message(id='r1', lead_id='lead-rej', sender='ai', text='Olá! Tudo bem?', created_at=now),
+        Message(
+            id='r2',
+            lead_id='lead-rej',
+            sender='lead',
+            text='Olá, no momento já temos uma empresa responsável pelo marketing, agradeço o contato.',
+            created_at=now + timedelta(seconds=30),
+        ),
+    ]
+    is_rej, goodbye_txt, rej_reason = detect_polite_rejection(hist_reject, seed=1)
+    assert is_rej is True
+    assert rej_reason == 'polite_rejection'
+    assert goodbye_txt is not None and len(goodbye_txt) < 140
+
+    # 3. Hard opt-out -> silent close_polite (reply_text=None)
+    hist_optout = [
+        Message(id='o1', lead_id='lead-opt', sender='ai', text='Olá!', created_at=now),
+        Message(
+            id='o2',
+            lead_id='lead-opt',
+            sender='lead',
+            text='Por favor, não mande mais mensagem e remova meu número.',
+            created_at=now + timedelta(seconds=20),
+        ),
+    ]
+    is_opt, opt_txt, opt_reason = detect_polite_rejection(hist_optout, seed=2)
+    assert (is_opt, opt_txt, opt_reason) == (True, None, 'hard_optout')
+
+    # 4. 7-day max age guard blocks auto follow-up on 20-day-old stale lead
+    stale_lead = Lead(
+        id='lead-stale',
+        company_name='Clínica Antiga',
+        niche='Odonto',
+        city='Ilhéus',
+        phone='5573999110002',
+        diagnostic='sem_site',
+        followup_count=0,
+    )
+    assert (
+        is_followup_due(
+            lead=stale_lead,
+            last_outbound_dt=now - timedelta(days=20),
+            brain=brain,
+            now=now,
+            enforce_max_age=True,
+        )
+        is False
+    )
+
+    # 5. Batch cooldown triggers 12-18 min pause after BATCH_COOLDOWN_EVERY_N_SENDS sends
+    for _ in range(BATCH_COOLDOWN_EVERY_N_SENDS - 1):
+        d = await _compute_next_send_delay(redis_service, brain)
+        assert d <= max(brain.min_interval_sec, brain.max_interval_sec)
+    cooldown_delay = await _compute_next_send_delay(redis_service, brain)
+    assert cooldown_delay >= BATCH_COOLDOWN_MIN_SECONDS
+
+    # 6. Full API + Worker checks: verify_whatsapp=False, close_polite in worker, Circuit Breaker, Batch DLQ Recovery
+    async def fake_playwright_search(self, *, city, niche, limit, existing_phones):
+        return self._fallback_candidates(
+            city=city, niche=niche, limit=limit, existing_phones=existing_phones
+        )
+
+    monkeypatch.setattr(ProspectingService, '_search_playwright', fake_playwright_search)
+
+    async with AsyncClient(transport=transport, base_url='http://test') as client:
+        # 6a. verify_whatsapp=False skips bulk check_whatsapp_numbers during prospecting
+        evolution_mock.check_whatsapp_numbers.reset_mock()
+        r_search = await client.post(
+            '/api/v1/prospecting/search',
+            json={
+                'city': 'Ilhéus',
+                'niche': 'Clínica Odontológica',
+                'limit': 5,
+                'verify_whatsapp': False,
+            },
+        )
+        assert r_search.status_code == 200
+        assert len(r_search.json()) > 0
+        evolution_mock.check_whatsapp_numbers.assert_not_awaited()
+
+        # Open 24h business window for deterministic worker tests
+        r_brain = await client.get('/api/v1/settings/brain')
+        bp = r_brain.json()
+        bp['allowed_start_time'] = '00:00'
+        bp['allowed_end_time'] = '23:59'
+        await client.put('/api/v1/settings/brain', json=bp)
+
+        # 6b. Worker executes close_polite -> sends 1 goodbye, sets sem_interesse + ai_active=False
+        r_q = await client.post(
+            '/api/v1/prospecting/queue',
+            json={
+                'candidates': [
+                    {
+                        'company_name': 'Clínica Recusa Educada',
+                        'niche': 'Odontologia',
+                        'city': 'Ilhéus',
+                        'neighborhood': 'Centro',
+                        'phone': '5573999220011',
+                        'diagnostic': 'sem_site',
+                    },
+                    {
+                        'company_name': 'Clínica Circuito Quebrado',
+                        'niche': 'Odontologia',
+                        'city': 'Ilhéus',
+                        'neighborhood': 'Centro',
+                        'phone': '5573999220012',
+                        'diagnostic': 'sem_site',
+                    },
+                ]
+            },
+        )
+        lead_rej_id, lead_cb_id = r_q.json()['lead_ids']
+
+        # Seed initial outbound AI message so lead_rej_id is an active approached conversation
+        async with session_factory() as db:
+            db.add(
+                Message(
+                    lead_id=lead_rej_id,
+                    sender='ai',
+                    text='Olá! Vi a clínica de vocês no Google e notei que estão sem site oficial.',
+                    created_at=now - timedelta(minutes=2),
+                )
+            )
+            await db.commit()
+
+        await client.post(
+            '/api/v1/webhooks/evolution',
+            json={
+                'event': 'messages.upsert',
+                'instance': 'test_instance',
+                'data': {
+                    'key': {
+                        'id': 'rej-msg-1',
+                        'fromMe': False,
+                        'remoteJid': '5573999220011@s.whatsapp.net',
+                    },
+                    'message': {
+                        'conversation': 'Obrigado, mas já temos equipe responsável pelo site.'
+                    },
+                },
+            },
+        )
+        await redis_service.client.set(f'garimpo:debounce:until:{lead_rej_id}', '0')
+        processed = await process_ready_debounces(
+            session_factory=session_factory,
+            redis_service=redis_service,
+            evolution_service=evolution_mock,
+            ai_service=AiSdrService(),
+        )
+        assert processed == 1
+        r_rej = await client.get(f'/api/v1/leads/{lead_rej_id}')
+        assert r_rej.json()['stage'] == 'sem_interesse'
+        assert r_rej.json()['ai_active'] is False
+
+        # 6c. Global spacing blocks immediate dispatch right after AI reply
+        gap_delay = await process_one_dispatch(
+            session_factory=session_factory,
+            redis_service=redis_service,
+            evolution_service=evolution_mock,
+        )
+        assert gap_delay > 0
+        # 6d. Circuit Breaker pauses Worker immediately when WhatsApp disconnects, WITHOUT polluting DLQ
+        await redis_service.invalidate_wa_status_cache()
+        evolution_mock.get_connection_state.return_value = WhatsAppStatusOut(
+            connected=False, state='close', instance_name='test_instance'
+        )
+        cb_delay = await process_one_dispatch(
+            session_factory=session_factory,
+            redis_service=redis_service,
+            evolution_service=evolution_mock,
+            min_global_gap_sec=0,
+        )
+        assert cb_delay == 30
+        assert await redis_service.is_worker_running() is False
+        r_cb = await client.get(f'/api/v1/leads/{lead_cb_id}')
+        assert r_cb.json()['dispatch_error'] is None
+        assert r_cb.json()['stage'] == 'na_fila'
+
+        # 6e. Batch DLQ Recovery endpoint restores all failed leads back to na_fila
+        async with session_factory() as db:
+            from sqlalchemy import select as sa_select
+
+            res = await db.execute(sa_select(Lead).where(Lead.id == lead_cb_id))
+            l_fail = res.scalar_one()
+            l_fail.dispatch_error = 'Falha simulada Evolution API'
+            l_fail.dispatch_attempts = 4
+            await db.commit()
+
+        r_rec = await client.post('/api/v1/leads/retry-all-dlq')
+        assert r_rec.status_code == 200
+        assert r_rec.json()['recovered_count'] == 1
+        assert lead_cb_id in r_rec.json()['lead_ids']
+
+        r_cb_after = await client.get(f'/api/v1/leads/{lead_cb_id}')
+        assert r_cb_after.json()['dispatch_error'] is None
+        assert r_cb_after.json()['dispatch_attempts'] == 0
+        assert r_cb_after.json()['stage'] == 'na_fila'
+        assert lead_cb_id in await redis_service.queued_lead_ids()
+
+
+
 
 
 

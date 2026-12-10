@@ -3,6 +3,7 @@ import {
   Bot,
   ExternalLink,
   Flame,
+  Loader2,
   MapPin,
   MessageSquare,
   Phone,
@@ -10,6 +11,7 @@ import {
   Search,
   Send,
   Sparkles,
+  Trash2,
   User,
 } from 'lucide-react';
 import { DiagnosticBadge } from '../components/DiagnosticBadge';
@@ -24,6 +26,15 @@ const QUICK_REPLIES = [
   'Consigo te mostrar 2 exemplos reais de clientes agora. Prefere que eu mande por aqui ou fazemos uma call rápida de 10 min?',
 ];
 
+function matchesFilterTab(
+  lead: { stage: FunnelStage; aiActive: boolean },
+  tab: ChatFilterTab
+): boolean {
+  if (tab === 'todos') return true;
+  if (tab === 'precisam_de_mim') return lead.stage === 'assumir_conversa';
+  return lead.aiActive && (lead.stage === 'em_conversa_ia' || lead.stage === 'abordado');
+}
+
 export function ChatPage() {
   const {
     leads,
@@ -31,6 +42,7 @@ export function ChatPage() {
     setSelectedChatLeadId,
     toggleLeadAi,
     sendManualMessage,
+    deleteLead,
     moveLeadStage,
     syncWhatsAppHistory,
   } = useGarimpo();
@@ -39,19 +51,15 @@ export function ChatPage() {
   const [searchQuery, setSearchQuery] = useState('');
   const [draft, setDraft] = useState('');
   const [isSyncing, setIsSyncing] = useState(false);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const prevSelectedLeadIdRef = useRef<string | null>(selectedChatLeadId);
 
   const filteredContacts = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return leads.filter((lead) => {
-      const matchesTab =
-        filterTab === 'todos'
-          ? true
-          : filterTab === 'precisam_de_mim'
-            ? lead.stage === 'assumir_conversa'
-            : lead.aiActive &&
-              (lead.stage === 'em_conversa_ia' || lead.stage === 'abordado');
-
+      const matchesTab = matchesFilterTab(lead, filterTab);
       const matchesQuery =
         !q ||
         lead.companyName.toLowerCase().includes(q) ||
@@ -64,24 +72,52 @@ export function ChatPage() {
 
   const activeLead = useMemo(
     () =>
+      filteredContacts.find((l) => l.id === selectedChatLeadId) ??
       leads.find((l) => l.id === selectedChatLeadId) ??
       filteredContacts[0] ??
-      leads[0] ??
       null,
     [leads, selectedChatLeadId, filteredContacts]
   );
 
+  // Only switch filterTab automatically when navigating externally to a different lead
   useEffect(() => {
-    if (!activeLead) return;
-    const inCurrentTab = filteredContacts.some((c) => c.id === activeLead.id);
-    if (!inCurrentTab && selectedChatLeadId === activeLead.id) {
+    if (selectedChatLeadId === prevSelectedLeadIdRef.current) return;
+    prevSelectedLeadIdRef.current = selectedChatLeadId;
+    if (!selectedChatLeadId) return;
+    const target = leads.find((l) => l.id === selectedChatLeadId);
+    if (target && !matchesFilterTab(target, filterTab)) {
       setFilterTab('todos');
     }
-  }, [activeLead, filteredContacts, selectedChatLeadId]);
+  }, [selectedChatLeadId, leads, filterTab]);
+
+  const handleSelectFilterTab = (nextTab: ChatFilterTab) => {
+    setFilterTab(nextTab);
+    const matching = leads.filter((l) => matchesFilterTab(l, nextTab));
+    const currentStillMatches = matching.some((l) => l.id === selectedChatLeadId);
+    if (!currentStillMatches) {
+      const nextId = matching[0]?.id ?? null;
+      prevSelectedLeadIdRef.current = nextId;
+      setSelectedChatLeadId(nextId);
+    }
+  };
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [activeLead?.id, activeLead?.messages.length]);
+
+  useEffect(() => {
+    setConfirmDeleteId(null);
+  }, [activeLead?.id]);
+
+  const handleConfirmDelete = async (leadId: string) => {
+    setDeletingId(leadId);
+    try {
+      await deleteLead(leadId);
+      setConfirmDeleteId(null);
+    } finally {
+      setDeletingId(null);
+    }
+  };
 
   const counts = useMemo(
     () => ({
@@ -141,7 +177,7 @@ export function ChatPage() {
             <div className="grid grid-cols-3 gap-1 bg-[#191919] p-0.5 rounded-md border border-[#2B2B2B]">
               <button
                 type="button"
-                onClick={() => setFilterTab('precisam_de_mim')}
+                onClick={() => handleSelectFilterTab('precisam_de_mim')}
                 className={`px-1.5 py-1 rounded text-[11px] font-medium transition-colors cursor-pointer truncate ${
                   filterTab === 'precisam_de_mim'
                     ? 'bg-[#3D281D] text-[#F2A36B]'
@@ -152,7 +188,7 @@ export function ChatPage() {
               </button>
               <button
                 type="button"
-                onClick={() => setFilterTab('ia_conversando')}
+                onClick={() => handleSelectFilterTab('ia_conversando')}
                 className={`px-1.5 py-1 rounded text-[11px] font-medium transition-colors cursor-pointer truncate ${
                   filterTab === 'ia_conversando'
                     ? 'bg-[#2E243B] text-[#C09EEB]'
@@ -163,7 +199,7 @@ export function ChatPage() {
               </button>
               <button
                 type="button"
-                onClick={() => setFilterTab('todos')}
+                onClick={() => handleSelectFilterTab('todos')}
                 className={`px-1.5 py-1 rounded text-[11px] font-medium transition-colors cursor-pointer truncate ${
                   filterTab === 'todos'
                     ? 'bg-white/[0.1] text-[#EFEFEF]'
@@ -198,58 +234,92 @@ export function ChatPage() {
                 const isHot = lead.stage === 'assumir_conversa';
 
                 return (
-                  <button
+                  <div
                     key={lead.id}
-                    type="button"
-                    onClick={() => setSelectedChatLeadId(lead.id)}
-                    className={`w-full text-left px-3 py-2.5 transition-colors cursor-pointer flex items-start gap-2.5 ${
+                    className={`group relative transition-colors flex items-start gap-2.5 px-3 py-2.5 ${
                       isSelected ? 'bg-white/[0.07]' : 'hover:bg-white/[0.035]'
                     }`}
                   >
-                    <div
-                      className={`w-8 h-8 rounded-md flex items-center justify-center shrink-0 text-[11px] font-semibold ${
-                        isHot
-                          ? 'bg-[#3D281D] text-[#F2A36B]'
-                          : 'bg-[#2A2A2A] text-[#B4B4B2]'
-                      }`}
+                    <button
+                      type="button"
+                      onClick={() => setSelectedChatLeadId(lead.id)}
+                      className="flex-1 min-w-0 text-left cursor-pointer flex items-start gap-2.5"
                     >
-                      {isHot ? (
-                        <Flame className="w-3.5 h-3.5" />
-                      ) : (
-                        lead.companyName.slice(0, 2).toUpperCase()
-                      )}
-                    </div>
+                      <div
+                        className={`w-8 h-8 rounded-md flex items-center justify-center shrink-0 text-[11px] font-semibold ${
+                          isHot
+                            ? 'bg-[#3D281D] text-[#F2A36B]'
+                            : 'bg-[#2A2A2A] text-[#B4B4B2]'
+                        }`}
+                      >
+                        {isHot ? (
+                          <Flame className="w-3.5 h-3.5" />
+                        ) : (
+                          lead.companyName.slice(0, 2).toUpperCase()
+                        )}
+                      </div>
 
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-[13px] font-medium text-[#EFEFEF] truncate">
-                          {lead.companyName}
-                        </span>
-                        <span className="text-[10px] font-mono text-[#6F6E69] shrink-0">
-                          {lastMsg?.timeLabel ?? 'Fila'}
-                        </span>
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[13px] font-medium text-[#EFEFEF] truncate">
+                            {lead.companyName}
+                          </span>
+                          <span className="text-[10px] font-mono text-[#6F6E69] shrink-0 group-hover:hidden">
+                            {lastMsg?.timeLabel ?? 'Fila'}
+                          </span>
+                        </div>
+                        <div className="text-[11.5px] text-[#8A8985] truncate mt-0.5">
+                          {lastMsg
+                            ? `${lastMsg.sender === 'ai' ? 'IA: ' : lastMsg.sender === 'user' ? 'Você: ' : ''}${lastMsg.text}`
+                            : 'Aguardando 1º disparo'}
+                        </div>
+                        <div className="mt-1.5 flex items-center gap-1.5">
+                          <span
+                            className={`text-[10px] px-1.5 py-0.5 rounded font-medium leading-none ${
+                              lead.aiActive
+                                ? 'bg-[#2E243B] text-[#C09EEB]'
+                                : 'bg-[#2A2A2A] text-[#8A8985]'
+                            }`}
+                          >
+                            {lead.aiActive ? 'IA ativa' : 'IA pausada'}
+                          </span>
+                          <span className="text-[10.5px] text-[#6F6E69] truncate">
+                            {lead.niche}
+                          </span>
+                        </div>
                       </div>
-                      <div className="text-[11.5px] text-[#8A8985] truncate mt-0.5">
-                        {lastMsg
-                          ? `${lastMsg.sender === 'ai' ? 'IA: ' : lastMsg.sender === 'user' ? 'Você: ' : ''}${lastMsg.text}`
-                          : 'Aguardando 1º disparo'}
-                      </div>
-                      <div className="mt-1.5 flex items-center gap-1.5">
-                        <span
-                          className={`text-[10px] px-1.5 py-0.5 rounded font-medium leading-none ${
-                            lead.aiActive
-                              ? 'bg-[#2E243B] text-[#C09EEB]'
-                              : 'bg-[#2A2A2A] text-[#8A8985]'
-                          }`}
+                    </button>
+
+                    {confirmDeleteId === lead.id ? (
+                      <div className="flex items-center gap-1 shrink-0 pt-0.5">
+                        <button
+                          type="button"
+                          disabled={deletingId === lead.id}
+                          onClick={() => void handleConfirmDelete(lead.id)}
+                          className="px-1.5 py-0.5 rounded bg-[#4A2524] hover:bg-[#5E2D2C] text-[10px] font-medium text-[#F5B0AC] cursor-pointer disabled:opacity-50"
                         >
-                          {lead.aiActive ? 'IA ativa' : 'IA pausada'}
-                        </span>
-                        <span className="text-[10.5px] text-[#6F6E69] truncate">
-                          {lead.niche}
-                        </span>
+                          {deletingId === lead.id ? '...' : 'Apagar'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteId(null)}
+                          className="px-1.5 py-0.5 rounded bg-[#2A2A2A] hover:bg-[#353535] text-[10px] text-[#9B9A97] cursor-pointer"
+                        >
+                          Não
+                        </button>
                       </div>
-                    </div>
-                  </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteId(lead.id)}
+                        title={`Apagar ${lead.companyName}`}
+                        aria-label={`Apagar ${lead.companyName}`}
+                        className="opacity-0 group-hover:opacity-100 focus:opacity-100 p-1 rounded text-[#7F7E7A] hover:text-[#F19A96] hover:bg-[#3B2322]/70 transition-all cursor-pointer shrink-0"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
                 );
               })
             )}
@@ -309,6 +379,41 @@ export function ChatPage() {
                     WhatsApp
                     <ExternalLink className="w-3 h-3" />
                   </a>
+
+                  {confirmDeleteId === activeLead.id ? (
+                    <div className="inline-flex items-center gap-1">
+                      <button
+                        type="button"
+                        disabled={deletingId === activeLead.id}
+                        onClick={() => void handleConfirmDelete(activeLead.id)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-[#4A2524] hover:bg-[#5E2D2C] border border-[#6E3533] text-xs font-medium text-[#F5B0AC] transition-colors cursor-pointer disabled:opacity-50"
+                      >
+                        {deletingId === activeLead.id ? (
+                          <Loader2 className="w-3 h-3 animate-spin" />
+                        ) : (
+                          <Trash2 className="w-3 h-3" />
+                        )}
+                        Confirmar
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteId(null)}
+                        className="px-2 py-1.5 rounded-md bg-[#262626] hover:bg-[#323232] text-xs text-[#9B9A97] cursor-pointer"
+                      >
+                        Cancelar
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteId(activeLead.id)}
+                      title="Apagar contato e histórico"
+                      aria-label="Apagar contato"
+                      className="inline-flex items-center gap-1 px-2 py-1.5 rounded-md bg-[#262626] hover:bg-[#3B2322] border border-[#333333] hover:border-[#593330] text-xs text-[#9B9A97] hover:text-[#F19A96] transition-colors cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
                 </div>
               </div>
 

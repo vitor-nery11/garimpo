@@ -95,9 +95,11 @@ interface GarimpoContextValue {
   // Kanban & DLQ
   moveLeadStage: (leadId: string, newStage: FunnelStage) => void;
   retryLeadDispatch: (leadId: string) => Promise<void>;
+  retryAllDlqLeads: () => Promise<void>;
   // Chat
   toggleLeadAi: (leadId: string) => void;
   sendManualMessage: (leadId: string, text: string) => void;
+  deleteLead: (leadId: string) => Promise<void>;
   // Brain
   brainConfig: BrainConfig;
   updateBrainConfig: (next: BrainConfig) => void;
@@ -216,6 +218,12 @@ export function GarimpoProvider({ children }: { children: ReactNode }) {
             `${company} foi marcado com erro de envio para sua revisão.`,
             'warning'
           );
+        } else if (evt.type === 'circuit_breaker_tripped') {
+          const msg = String(
+            evt.data.message ||
+              'WhatsApp desconectado ou instável. Worker pausado automaticamente.'
+          );
+          pushToast('Proteção Anti-Ban: Worker pausado', msg, 'warning');
         }
       },
       [pushToast]
@@ -508,6 +516,33 @@ export function GarimpoProvider({ children }: { children: ReactNode }) {
     [apiReady, pushToast, queryClient]
   );
 
+  const retryAllDlqLeads = useCallback(async () => {
+    if (!apiReady) return;
+    try {
+      const res = await garimpoApi.retryAllDlqLeads();
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['leads'] }),
+        queryClient.invalidateQueries({ queryKey: ['dashboard'] }),
+        queryClient.invalidateQueries({ queryKey: ['territory-coverage'] }),
+      ]);
+      pushToast(
+        res.recovered_count > 0
+          ? `${res.recovered_count} lead(s) recuperado(s) para a fila`
+          : 'Nenhum lead pendente na fila de erros',
+        res.recovered_count > 0
+          ? 'Os contatos voltaram para "Na Fila" com segurança. Reconecte o WhatsApp antes de dar play no Worker.'
+          : 'A fila de erros (DLQ) já está limpa.',
+        res.recovered_count > 0 ? 'success' : 'info'
+      );
+    } catch (err) {
+      pushToast(
+        'Erro ao recuperar leads da fila de erros',
+        err instanceof Error ? err.message : 'Tente novamente.',
+        'warning'
+      );
+    }
+  }, [apiReady, pushToast, queryClient]);
+
   const toggleLeadAi = useCallback(
     (leadId: string) => {
       const target = leads.find((l) => l.id === leadId);
@@ -587,6 +622,52 @@ export function GarimpoProvider({ children }: { children: ReactNode }) {
       );
     },
     [apiReady, pushToast, queryClient]
+  );
+
+  const deleteLead = useCallback(
+    async (leadId: string) => {
+      const target = leads.find((l) => l.id === leadId);
+      if (apiReady) {
+        try {
+          await garimpoApi.deleteLead(leadId);
+          if (selectedChatLeadId === leadId) {
+            setSelectedChatLeadId(null);
+            if (location.pathname.startsWith('/chat/')) {
+              navigate('/chat', { replace: true });
+            }
+          }
+          await Promise.all([
+            queryClient.invalidateQueries({ queryKey: ['leads'] }),
+            queryClient.invalidateQueries({ queryKey: ['dashboard'] }),
+            queryClient.invalidateQueries({ queryKey: ['followups'] }),
+            queryClient.invalidateQueries({ queryKey: ['territory-coverage'] }),
+          ]);
+          pushToast(
+            'Contato apagado',
+            target ? `${target.companyName} foi removido permanentemente.` : 'Lead removido.',
+            'info'
+          );
+        } catch (err) {
+          pushToast(
+            'Erro ao apagar contato',
+            err instanceof Error ? err.message : 'Tente novamente.',
+            'warning'
+          );
+        }
+        return;
+      }
+
+      setDemoLeads((prev) => prev.filter((l) => l.id !== leadId));
+      if (selectedChatLeadId === leadId) {
+        setSelectedChatLeadId(null);
+      }
+      pushToast(
+        'Contato apagado (Demo)',
+        target ? target.companyName : 'Lead removido.',
+        'info'
+      );
+    },
+    [apiReady, leads, location.pathname, navigate, pushToast, queryClient, selectedChatLeadId]
   );
 
   const updateBrainConfig = useCallback(
@@ -784,8 +865,10 @@ export function GarimpoProvider({ children }: { children: ReactNode }) {
     sendCandidatesToQueue: prospecting.sendCandidatesToQueue,
     moveLeadStage,
     retryLeadDispatch,
+    retryAllDlqLeads,
     toggleLeadAi,
     sendManualMessage,
+    deleteLead,
     brainConfig,
     updateBrainConfig,
     connectionConfig,

@@ -6,7 +6,9 @@ from app.services.sdr.guards import (
     WRONG_CHANNEL_TOOL_SCHEMA,
     AiDecision,
     detect_ivr_commercial_option,
+    detect_polite_rejection,
     is_away_or_wait_auto_reply,
+    is_bot_loop_or_deadend_ivr,
     merge_conversation_turns,
 )
 from app.services.sdr.prompts import _build_gemini_contents, build_system_prompt
@@ -21,7 +23,9 @@ __all__ = [
     'AWAY_AUTO_REPLY_PHRASES',
     'INSTANT_AUTO_GREETING_PHRASES',
     'detect_ivr_commercial_option',
+    'detect_polite_rejection',
     'is_away_or_wait_auto_reply',
+    'is_bot_loop_or_deadend_ivr',
     'merge_conversation_turns',
     'build_system_prompt',
     '_build_gemini_contents',

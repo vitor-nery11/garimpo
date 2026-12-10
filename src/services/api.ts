@@ -611,6 +611,7 @@ export const garimpoApi = {
         only_hot: Boolean(options?.onlyHot),
         audit_websites: options?.auditWebsites ?? true,
         skip_already_contacted: options?.skipAlreadyContacted ?? true,
+        verify_whatsapp: Boolean(options?.verifyWhatsapp),
       }),
     });
     return {
@@ -665,6 +666,7 @@ export const garimpoApi = {
           only_hot: Boolean(options?.onlyHot),
           audit_websites: options?.auditWebsites ?? true,
           skip_already_contacted: options?.skipAlreadyContacted ?? true,
+          verify_whatsapp: Boolean(options?.verifyWhatsapp),
         }),
       },
       240000
@@ -795,7 +797,7 @@ export const garimpoApi = {
     messages: Array<{ sender: 'lead' | 'ai'; text: string }>;
   }) =>
     request<{
-      action: 'reply' | 'handoff' | 'wrong_channel' | 'ignore';
+      action: 'reply' | 'handoff' | 'wrong_channel' | 'ignore' | 'close_polite';
       reply_text: string | null;
       handoff_summary: string | null;
       reason: string | null;
@@ -843,6 +845,11 @@ export const garimpoApi = {
     });
     return mapApiLead(res);
   },
+
+  retryAllDlqLeads: () =>
+    request<{ recovered_count: number; lead_ids: string[] }>('/leads/retry-all-dlq', {
+      method: 'POST',
+    }),
 
   syncWhatsAppHistory: () =>
     request<{ synced_messages: number; updated_leads: number }>(

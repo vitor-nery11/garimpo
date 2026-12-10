@@ -289,6 +289,7 @@ export function useProspecting({
       const onlyHot = Boolean(options?.onlyHot);
       const auditWebsites = options?.auditWebsites ?? true;
       const skipAlreadyContacted = options?.skipAlreadyContacted ?? true;
+      const verifyWhatsapp = Boolean(options?.verifyWhatsapp);
       setIsSearching(true);
       setLastSearchSummary(null);
       setSearchProgress({
@@ -307,6 +308,7 @@ export function useProspecting({
               onlyHot,
               auditWebsites,
               skipAlreadyContacted,
+              verifyWhatsapp,
             });
             setSearchProgress(job);
 
