@@ -158,7 +158,7 @@ export interface IntegrationErrors {
 
 export interface ProspectingJobProgress {
   jobId: string;
-  status: 'pending' | 'running' | 'completed' | 'failed';
+  status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled';
   progress: number;
   step: string;
   message: string;

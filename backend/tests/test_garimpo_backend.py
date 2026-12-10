@@ -2190,6 +2190,27 @@ async def test_antiban_v2_shields_and_batch_dlq_recovery(test_env, monkeypatch):
         assert r_fu_off.status_code == 200
         assert r_fu_off.json() == {'followup_running': False}
 
+        # 6g. Cancel an in-flight async prospecting job cleanly
+        async def slow_playwright_search(self, *, city, niche, limit, existing_phones):
+            await asyncio.sleep(5)
+            return []
+
+        monkeypatch.setattr(ProspectingService, '_search_playwright', slow_playwright_search)
+        r_job = await client.post(
+            '/api/v1/prospecting/jobs',
+            json={'city': 'Ilhéus', 'niche': 'Clínica', 'limit': 5, 'verify_whatsapp': False},
+        )
+        assert r_job.status_code == 202
+        job_id = r_job.json()['job_id']
+
+        r_cancel = await client.post(f'/api/v1/prospecting/jobs/{job_id}/cancel')
+        assert r_cancel.status_code == 200
+        assert r_cancel.json()['status'] == 'cancelled'
+
+        r_job_status = await client.get(f'/api/v1/prospecting/jobs/{job_id}')
+        assert r_job_status.status_code == 200
+        assert r_job_status.json()['status'] == 'cancelled'
+
 
 
 

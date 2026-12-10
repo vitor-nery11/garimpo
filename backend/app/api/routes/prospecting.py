@@ -43,8 +43,8 @@ from app.services.redis_service import RedisService
 logger = logging.getLogger('garimpo.prospecting')
 router = APIRouter(prefix='/prospecting', tags=['Prospecção'])
 
-# Keep strong references to background tasks so GC does not drop running jobs
-_ACTIVE_JOBS: set[asyncio.Task[None]] = set()
+# Keep strong references to background tasks by job_id so GC does not drop them and users can cancel them
+_ACTIVE_JOBS: dict[str, asyncio.Task[None]] = {}
 
 ProgressCallback = Callable[[int, str, str], Awaitable[None]]
 
@@ -377,6 +377,23 @@ async def create_prospecting_job(
                     'exhausted': exhausted,
                 },
             )
+        except asyncio.CancelledError:
+            cancelled = ProspectingJobOut(
+                job_id=job_id,
+                status='cancelled',
+                progress=0,
+                step='cancelled',
+                message='Busca interrompida pelo usuário.',
+            )
+            await redis_service.set_prospecting_job(job_id, cancelled.model_dump())
+            await redis_service.publish_event(
+                'prospecting_cancelled', {'job_id': job_id}
+            )
+            logger.info(
+                'Job de prospecção cancelado pelo usuário.',
+                extra={'event': 'prospecting_job_cancelled', 'job_id': job_id},
+            )
+            return
         except Exception as exc:
             logger.exception(
                 'Erro ao executar job de prospecção',
@@ -396,9 +413,38 @@ async def create_prospecting_job(
             )
 
     task = asyncio.create_task(_runner())
-    _ACTIVE_JOBS.add(task)
-    task.add_done_callback(_ACTIVE_JOBS.discard)
+    _ACTIVE_JOBS[job_id] = task
+    task.add_done_callback(lambda _t, jid=job_id: _ACTIVE_JOBS.pop(jid, None))
     return initial
+
+
+@router.post('/jobs/{job_id}/cancel', response_model=ProspectingJobOut)
+async def cancel_prospecting_job(
+    job_id: str,
+    redis_service: RedisService = Depends(get_redis_service),
+) -> ProspectingJobOut:
+    """Cancel an in-flight asynchronous prospecting job immediately."""
+    task = _ACTIVE_JOBS.get(job_id)
+    if task is not None and not task.done():
+        task.cancel()
+
+    existing = await redis_service.get_prospecting_job(job_id)
+    if existing is None and task is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail='Job de prospecção não encontrado ou expirado.',
+        )
+
+    cancelled = ProspectingJobOut(
+        job_id=job_id,
+        status='cancelled',
+        progress=int(existing.get('progress', 0)) if existing else 0,
+        step='cancelled',
+        message='Busca interrompida pelo usuário.',
+    )
+    await redis_service.set_prospecting_job(job_id, cancelled.model_dump())
+    await redis_service.publish_event('prospecting_cancelled', {'job_id': job_id})
+    return cancelled
 
 
 @router.get('/jobs/{job_id}', response_model=ProspectingJobOut)

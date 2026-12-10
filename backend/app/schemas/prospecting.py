@@ -83,7 +83,7 @@ class BatchQueueResponse(BaseModel):
     lead_ids: list[str]
 
 
-ProspectingJobStatus = Literal['pending', 'running', 'completed', 'failed']
+ProspectingJobStatus = Literal['pending', 'running', 'completed', 'failed', 'cancelled']
 
 
 class ProspectingJobOut(BaseModel):

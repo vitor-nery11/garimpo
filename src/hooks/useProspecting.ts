@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { normalizeTerritoryText } from '../components/prospecting/TerritoryCoveragePanel';
 import { garimpoApi } from '../services/api';
@@ -46,6 +46,9 @@ export function useProspecting({
   );
   const [isSearching, setIsSearching] = useState(false);
   const [searchProgress, setSearchProgress] = useState<ProspectingJobProgress | null>(null);
+  const activeJobIdRef = useRef<string | null>(null);
+  const searchCancelledRef = useRef<boolean>(false);
+  const demoSearchTimerRef = useRef<number | null>(null);
   const [lastSearchSummary, setLastSearchSummary] = useState<LastSearchSummary | null>(null);
   const [searchHistory, setSearchHistory] = useState<ProspectingSearchHistoryItem[]>(() =>
     loadFromStorage<ProspectingSearchHistoryItem[]>(STORAGE_KEYS.history, [])
@@ -305,6 +308,32 @@ export function useProspecting({
     [backendMode, blacklist, pushToast]
   );
 
+  const cancelProspectingSearch = useCallback(() => {
+    searchCancelledRef.current = true;
+    const jobId = activeJobIdRef.current;
+    activeJobIdRef.current = null;
+
+    if (demoSearchTimerRef.current !== null) {
+      window.clearTimeout(demoSearchTimerRef.current);
+      demoSearchTimerRef.current = null;
+    }
+
+    setIsSearching(false);
+    setSearchProgress(null);
+
+    if (backendMode === 'api' && jobId) {
+      void garimpoApi.cancelProspectingJob(jobId).catch(() => {
+        // Ignore if job already finished
+      });
+    }
+
+    pushToast(
+      'Busca interrompida',
+      'A prospecção em andamento foi parada.',
+      'info'
+    );
+  }, [backendMode, pushToast]);
+
   const runProspectingSearch = useCallback(
     (
       city: string,
@@ -316,6 +345,8 @@ export function useProspecting({
       const auditWebsites = options?.auditWebsites ?? true;
       const skipAlreadyContacted = options?.skipAlreadyContacted ?? true;
       const verifyWhatsapp = Boolean(options?.verifyWhatsapp);
+      searchCancelledRef.current = false;
+      activeJobIdRef.current = null;
       setIsSearching(true);
       setLastSearchSummary(null);
       setSearchProgress({
@@ -336,21 +367,32 @@ export function useProspecting({
               skipAlreadyContacted,
               verifyWhatsapp,
             });
+            if (searchCancelledRef.current) {
+              void garimpoApi.cancelProspectingJob(job.jobId).catch(() => {});
+              return;
+            }
+            activeJobIdRef.current = job.jobId;
             setSearchProgress(job);
 
-            // Poll job status cleanly until completed or failed
+            // Poll job status cleanly until completed, failed, or cancelled
             let finalJob = job;
             const startedAt = Date.now();
             while (
-              finalJob.status === 'pending' ||
-              finalJob.status === 'running'
+              !searchCancelledRef.current &&
+              (finalJob.status === 'pending' || finalJob.status === 'running')
             ) {
               if (Date.now() - startedAt > 260000) {
                 throw new Error('Tempo limite excedido no job de prospecção.');
               }
               await new Promise((resolve) => window.setTimeout(resolve, 1200));
+              if (searchCancelledRef.current) return;
               finalJob = await garimpoApi.getProspectingJob(job.jobId);
+              if (searchCancelledRef.current) return;
               setSearchProgress(finalJob);
+            }
+
+            if (searchCancelledRef.current || finalJob.status === 'cancelled') {
+              return;
             }
 
             if (finalJob.status === 'failed') {
@@ -394,21 +436,27 @@ export function useProspecting({
               );
             }
           } catch (err) {
+            if (searchCancelledRef.current) return;
             pushToast(
               'Erro na prospecção',
               err instanceof Error ? err.message : 'Falha ao consultar o servidor.',
               'warning'
             );
           } finally {
-            setIsSearching(false);
-            window.setTimeout(() => setSearchProgress(null), 2500);
+            activeJobIdRef.current = null;
+            if (!searchCancelledRef.current) {
+              setIsSearching(false);
+              window.setTimeout(() => setSearchProgress(null), 2500);
+            }
           }
         })();
         return;
       }
 
       // Offline Demo fallback
-      window.setTimeout(() => {
+      demoSearchTimerRef.current = window.setTimeout(() => {
+        demoSearchTimerRef.current = null;
+        if (searchCancelledRef.current) return;
         const blacklistedPhones = new Set(
           blacklist.map((b) => b.phone.replace(/\D/g, '').slice(-8))
         );
@@ -525,6 +573,7 @@ export function useProspecting({
     dismissCandidate,
     restoreBlacklisted,
     runProspectingSearch,
+    cancelProspectingSearch,
     sendCandidatesToQueue,
   };
 }

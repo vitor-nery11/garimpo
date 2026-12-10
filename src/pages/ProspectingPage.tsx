@@ -23,6 +23,7 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   Smartphone,
+  Square,
   Star,
 } from 'lucide-react';
 import { DiagnosticBadge } from '../components/DiagnosticBadge';
@@ -118,6 +119,7 @@ export function ProspectingPage() {
     dismissCandidate,
     restoreBlacklisted,
     runProspectingSearch,
+    cancelProspectingSearch,
     sendCandidatesToQueue,
     openLeadInChat,
     setActiveTab,
@@ -427,11 +429,23 @@ export function ProspectingPage() {
             {isSearching && searchProgress && (
               <div className="rounded-md bg-[#191919] border border-[#2F2F2F] px-3.5 py-2.5 space-y-1.5">
                 <div className="flex items-center justify-between gap-2 text-xs">
-                  <span className="inline-flex items-center gap-2 text-[#EFEFEF] font-medium">
-                    <Loader2 className="w-3.5 h-3.5 animate-spin text-[#F2A36B]" />
-                    {searchProgress.message || 'Processando prospecção...'}
+                  <span className="inline-flex items-center gap-2 text-[#EFEFEF] font-medium min-w-0">
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-[#F2A36B] shrink-0" />
+                    <span className="truncate">
+                      {searchProgress.message || 'Processando prospecção...'}
+                    </span>
                   </span>
-                  <span className="font-mono text-[#9B9A97]">{searchProgress.progress}%</span>
+                  <div className="flex items-center gap-2.5 shrink-0">
+                    <span className="font-mono text-[#9B9A97]">{searchProgress.progress}%</span>
+                    <button
+                      type="button"
+                      onClick={cancelProspectingSearch}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#3B2322] hover:bg-[#4F2D2B] text-[#F19A96] font-medium text-[11px] transition-colors cursor-pointer"
+                    >
+                      <Square className="w-2.5 h-2.5 fill-current" />
+                      Parar
+                    </button>
+                  </div>
                 </div>
                 <div className="h-1.5 w-full rounded-full bg-[#2B2B2B] overflow-hidden">
                   <div
@@ -488,23 +502,24 @@ export function ProspectingPage() {
               </div>
 
               <div className="md:col-span-2 flex items-end">
-                <button
-                  type="submit"
-                  disabled={isSearching}
-                  className="w-full inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-md bg-[#EBEBEB] hover:bg-white disabled:opacity-50 text-[#191919] font-medium text-[13.5px] transition-colors cursor-pointer"
-                >
-                  {isSearching ? (
-                    <>
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      {onlyHot ? 'Garimpando...' : 'Buscando...'}
-                    </>
-                  ) : (
-                    <>
-                      <Search className="w-3.5 h-3.5" />
-                      Buscar leads
-                    </>
-                  )}
-                </button>
+                {isSearching ? (
+                  <button
+                    type="button"
+                    onClick={cancelProspectingSearch}
+                    className="w-full inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-md bg-[#3B2322] hover:bg-[#4F2D2B] border border-[#5B3432] text-[#F19A96] font-medium text-[13.5px] transition-colors cursor-pointer"
+                  >
+                    <Square className="w-3.5 h-3.5 fill-current" />
+                    Parar busca
+                  </button>
+                ) : (
+                  <button
+                    type="submit"
+                    className="w-full inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-md bg-[#EBEBEB] hover:bg-white text-[#191919] font-medium text-[13.5px] transition-colors cursor-pointer"
+                  >
+                    <Search className="w-3.5 h-3.5" />
+                    Buscar leads
+                  </button>
+                )}
               </div>
             </div>
 

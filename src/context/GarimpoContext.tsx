@@ -98,6 +98,7 @@ interface GarimpoContextValue {
     limit: number,
     options?: ProspectingSearchOptions
   ) => void;
+  cancelProspectingSearch: () => void;
   sendCandidatesToQueue: (candidateIds: string[]) => void;
   // Kanban & DLQ
   moveLeadStage: (leadId: string, newStage: FunnelStage) => void;
@@ -925,6 +926,7 @@ export function GarimpoProvider({ children }: { children: ReactNode }) {
     dismissCandidate: prospecting.dismissCandidate,
     restoreBlacklisted: prospecting.restoreBlacklisted,
     runProspectingSearch: prospecting.runProspectingSearch,
+    cancelProspectingSearch: prospecting.cancelProspectingSearch,
     sendCandidatesToQueue: prospecting.sendCandidatesToQueue,
     moveLeadStage,
     retryLeadDispatch,

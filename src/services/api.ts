@@ -237,7 +237,7 @@ export interface ApiDashboardResponse {
 
 interface ApiProspectingJob {
   job_id: string;
-  status: 'pending' | 'running' | 'completed' | 'failed';
+  status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled';
   progress: number;
   step: string;
   message: string;
@@ -681,6 +681,23 @@ export const garimpoApi = {
       exhausted: Boolean(res.exhausted),
       error: res.error,
       results: (res.results ?? []).map(mapApiCandidate),
+    };
+  },
+
+  cancelProspectingJob: async (jobId: string): Promise<ProspectingJobProgress> => {
+    const res = await request<ApiProspectingJob>(`/prospecting/jobs/${jobId}/cancel`, {
+      method: 'POST',
+    });
+    return {
+      jobId: res.job_id,
+      status: res.status,
+      progress: res.progress,
+      step: res.step,
+      message: res.message,
+      totalFound: res.total_found,
+      skippedAlreadyContacted: res.skipped_already_contacted ?? 0,
+      exhausted: Boolean(res.exhausted),
+      error: res.error,
     };
   },
 
