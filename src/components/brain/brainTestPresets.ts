@@ -14,6 +14,8 @@ export interface SimMessage {
 export const QUICK_LEAD_REPLIES = [
   'Oi, já temos Instagram e recebemos clientes por lá. Pra que site?',
   '*Ana:* Olá! No momento, não consigo atender a esse tipo de mensagem por aqui. Este canal é destinado ao atendimento odontológico da clínica. 😊',
+  'Olá, no momento já temos uma empresa responsável pelo marketing e site, agradeço o contato.',
+  'Olá! Escolha uma opção:\n1 - Clínica\n2 - Laboratório',
   'Gostei da ideia! Quanto custa e qual o prazo para entregar?',
   'Pode me mandar uma proposta ou ligar hoje à tarde?',
 ];

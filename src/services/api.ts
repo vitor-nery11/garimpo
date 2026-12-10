@@ -16,6 +16,7 @@ import type {
   MessageSender,
   ProspectingCandidate,
   ProspectingJobProgress,
+  ProspectingRunItem,
   ProspectingSearchOptions,
   SilenceReason,
   SiteDiagnostic,
@@ -214,6 +215,9 @@ export interface ApiDashboardResponse {
     whatsapp_connected: boolean;
     next_dispatch_seconds: number;
     queue_size: number;
+    followup_running?: boolean;
+    next_followup_seconds?: number;
+    followup_queue_size?: number;
   };
   metrics: {
     leads_extracted_today: number;
@@ -273,6 +277,34 @@ interface ApiTerritoryCoverageResponse {
   total_dispatched: number;
   total_dismissed: number;
   territories: ApiTerritoryCoverageItem[];
+}
+
+interface ApiProspectingRun {
+  id: string;
+  city: string;
+  niche: string;
+  requested_limit: number;
+  only_hot: boolean;
+  total_found: number;
+  new_found: number;
+  skipped_contacted: number;
+  exhausted: boolean;
+  created_at: string;
+}
+
+export function mapApiProspectingRun(dto: ApiProspectingRun): ProspectingRunItem {
+  return {
+    id: dto.id,
+    city: dto.city,
+    niche: dto.niche,
+    requestedLimit: dto.requested_limit,
+    onlyHot: dto.only_hot,
+    totalFound: dto.total_found,
+    newFound: dto.new_found,
+    skippedContacted: dto.skipped_contacted,
+    exhausted: dto.exhausted,
+    createdAt: dto.created_at,
+  };
 }
 
 export function mapApiTerritoryCoverage(
@@ -446,6 +478,7 @@ export function mapApiLead(dto: ApiLead): Lead {
     dispatchAttempts: dto.dispatch_attempts ?? 0,
     followupCount: dto.followup_count ?? 0,
     lastFollowupAt: dto.last_followup_at ?? undefined,
+    createdAt: dto.created_at,
     rating: dto.rating ?? undefined,
     reviewsCount: dto.reviews_count ?? undefined,
     messages: (dto.messages ?? []).map(mapApiMessage),
@@ -596,6 +629,11 @@ export const garimpoApi = {
     return mapApiTerritoryCoverage(res);
   },
 
+  listProspectingRuns: async (limit = 120): Promise<ProspectingRunItem[]> => {
+    const res = await request<ApiProspectingRun[]>(`/prospecting/runs?limit=${limit}`);
+    return res.map(mapApiProspectingRun);
+  },
+
   createProspectingJob: async (
     city: string,
     niche: string,
@@ -648,6 +686,9 @@ export const garimpoApi = {
 
   toggleWorker: () =>
     request<{ running: boolean }>('/worker/toggle', { method: 'POST' }),
+
+  toggleFollowupWorker: () =>
+    request<{ followup_running: boolean }>('/worker/followup/toggle', { method: 'POST' }),
 
   searchProspects: async (
     city: string,

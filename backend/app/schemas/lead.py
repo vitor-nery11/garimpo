@@ -68,6 +68,9 @@ class WorkerStatusOut(BaseModel):
     whatsapp_connected: bool
     next_dispatch_seconds: int
     queue_size: int
+    followup_running: bool = False
+    next_followup_seconds: int = 0
+    followup_queue_size: int = 0
 
 
 class DailyMetricsOut(BaseModel):

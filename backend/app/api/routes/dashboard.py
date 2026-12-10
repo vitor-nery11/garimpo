@@ -87,6 +87,9 @@ async def get_dashboard(
         whatsapp_connected=wa_connected,
         next_dispatch_seconds=await redis_service.get_next_dispatch_seconds(),
         queue_size=await redis_service.queue_size(),
+        followup_running=await redis_service.is_followup_worker_running(),
+        next_followup_seconds=await redis_service.get_next_followup_seconds(),
+        followup_queue_size=await redis_service.followup_queue_size(),
     )
 
     metrics = DailyMetricsOut(
@@ -119,5 +122,20 @@ async def toggle_worker(
     current = await redis_service.is_worker_running()
     next_state = not current
     await redis_service.set_worker_running(next_state)
-    await redis_service.publish_event('worker_toggled', {'running': next_state})
+    await redis_service.publish_event(
+        'worker_toggled', {'worker': 'dispatch', 'running': next_state}
+    )
     return {'running': next_state}
+
+
+@router.post('/worker/followup/toggle', response_model=dict[str, bool])
+async def toggle_followup_worker(
+    redis_service: RedisService = Depends(get_redis_service),
+) -> dict[str, bool]:
+    current = await redis_service.is_followup_worker_running()
+    next_state = not current
+    await redis_service.set_followup_worker_running(next_state)
+    await redis_service.publish_event(
+        'worker_toggled', {'worker': 'followup', 'followup_running': next_state}
+    )
+    return {'followup_running': next_state}

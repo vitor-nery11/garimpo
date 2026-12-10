@@ -21,6 +21,7 @@ from app.schemas.prospecting import (
     DismissedProspectOut,
     ProspectingCandidateOut,
     ProspectingJobOut,
+    ProspectingRunOut,
     ProspectingSearchRequest,
     TerritoryCoverageResponse,
 )
@@ -221,6 +222,21 @@ async def get_territory_coverage(
 ) -> TerritoryCoverageResponse:
     """Return full territory control map of cities & niches already prospected and dispatched."""
     return await compute_territory_coverage(db)
+
+
+@router.get('/runs', response_model=list[ProspectingRunOut])
+async def list_prospecting_runs(
+    limit: int = 100,
+    db: AsyncSession = Depends(get_db),
+) -> list[ProspectingRunOut]:
+    """Return recent persisted prospecting search runs for daily history tracking."""
+    safe_limit = max(1, min(limit, 300))
+    res = await db.execute(
+        select(ProspectingRun)
+        .order_by(ProspectingRun.created_at.desc())
+        .limit(safe_limit)
+    )
+    return [ProspectingRunOut.model_validate(item) for item in res.scalars().all()]
 
 
 @router.post('/search', response_model=list[ProspectingCandidateOut])

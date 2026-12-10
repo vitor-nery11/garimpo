@@ -40,6 +40,7 @@ import type {
   Lead,
   ProspectingCandidate,
   ProspectingJobProgress,
+  ProspectingRunItem,
   ProspectingSearchHistoryItem,
   ProspectingSearchOptions,
   TerritoryCoverageSummary,
@@ -69,6 +70,11 @@ interface GarimpoContextValue {
   workerRunning: boolean;
   toggleWorker: () => void;
   nextDispatchSeconds: number;
+  dispatchQueueSize: number;
+  followupWorkerRunning: boolean;
+  toggleFollowupWorker: () => void;
+  nextFollowupSeconds: number;
+  followupQueueSize: number;
   isWithinBusinessHours: boolean;
   dailyStats: DailyStats;
   integrationErrors: IntegrationErrors;
@@ -80,6 +86,7 @@ interface GarimpoContextValue {
   searchProgress: ProspectingJobProgress | null;
   lastSearchSummary: LastSearchSummary | null;
   territoryCoverage: TerritoryCoverageSummary;
+  prospectingRuns: ProspectingRunItem[];
   searchHistory: ProspectingSearchHistoryItem[];
   clearSearchHistory: () => void;
   blacklist: DismissedProspect[];
@@ -155,7 +162,9 @@ export function GarimpoProvider({ children }: { children: ReactNode }) {
     loadFromStorage(STORAGE_KEYS.stats, INITIAL_DAILY_STATS)
   );
   const [demoWorkerRunning, setDemoWorkerRunning] = useState(true);
+  const [demoFollowupWorkerRunning, setDemoFollowupWorkerRunning] = useState(false);
   const [countdownSeconds, setCountdownSeconds] = useState(0);
+  const [followupCountdownSeconds, setFollowupCountdownSeconds] = useState(0);
 
   const [selectedChatLeadId, setSelectedChatLeadId] = useState<string | null>(() => {
     const match = location.pathname.match(/^\/chat\/([^/]+)$/);
@@ -255,6 +264,18 @@ export function GarimpoProvider({ children }: { children: ReactNode }) {
     ? (dashboardQuery.data?.worker.running ?? false)
     : demoWorkerRunning;
 
+  const dispatchQueueSize = apiReady
+    ? (dashboardQuery.data?.worker.queue_size ?? 0)
+    : leads.filter((l) => l.stage === 'na_fila').length;
+
+  const followupWorkerRunning = apiReady
+    ? (dashboardQuery.data?.worker.followup_running ?? false)
+    : demoFollowupWorkerRunning;
+
+  const followupQueueSize = apiReady
+    ? (dashboardQuery.data?.worker.followup_queue_size ?? 0)
+    : 0;
+
   const isWithinBusinessHours = apiReady
     ? (dashboardQuery.data?.worker.within_business_hours ?? true)
     : checkWithinBusinessHours(brainConfig.allowedStartTime, brainConfig.allowedEndTime);
@@ -275,17 +296,18 @@ export function GarimpoProvider({ children }: { children: ReactNode }) {
     [apiReady, dashboardQuery.data]
   );
 
-  // Sync WhatsApp status & countdown from dashboard query
+  // Sync WhatsApp status & countdowns from dashboard query
   useEffect(() => {
     if (!apiReady || !dashboardQuery.data) return;
     setCountdownSeconds(dashboardQuery.data.worker.next_dispatch_seconds);
+    setFollowupCountdownSeconds(dashboardQuery.data.worker.next_followup_seconds ?? 0);
     const connected = dashboardQuery.data.worker.whatsapp_connected;
     setConnectionConfig((prev) =>
       prev.whatsappConnected === connected ? prev : { ...prev, whatsappConnected: connected }
     );
   }, [apiReady, dashboardQuery.data]);
 
-  // Smooth 1s local countdown between dashboard updates
+  // Smooth 1s local countdowns between dashboard updates
   useEffect(() => {
     if (!workerRunning || countdownSeconds <= 0) return;
     const timer = window.setInterval(() => {
@@ -293,6 +315,14 @@ export function GarimpoProvider({ children }: { children: ReactNode }) {
     }, 1000);
     return () => window.clearInterval(timer);
   }, [workerRunning, countdownSeconds]);
+
+  useEffect(() => {
+    if (!followupWorkerRunning || followupCountdownSeconds <= 0) return;
+    const timer = window.setInterval(() => {
+      setFollowupCountdownSeconds((prev) => (prev > 0 ? prev - 1 : 0));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [followupWorkerRunning, followupCountdownSeconds]);
 
   // Keep selectedChatLeadId valid
   useEffect(() => {
@@ -432,15 +462,15 @@ export function GarimpoProvider({ children }: { children: ReactNode }) {
           const res = await garimpoApi.toggleWorker();
           void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
           pushToast(
-            res.running ? 'Worker de disparos ativado' : 'Worker pausado',
+            res.running ? 'Disparos iniciais ativados' : 'Disparos iniciais pausados',
             res.running
-              ? 'Disparos automáticos rodando com cadência anti-ban.'
-              : 'Novos envios pausados (a IA continua respondendo conversas ativas).',
+              ? 'Fila de novas abordagens rodando com cadência anti-ban.'
+              : 'Novas abordagens pausadas (follow-up e conversas ativas são independentes).',
             res.running ? 'success' : 'info'
           );
         } catch (err) {
           pushToast(
-            'Erro ao alternar Worker',
+            'Erro ao alternar Worker de disparos',
             err instanceof Error ? err.message : 'Tente novamente.',
             'warning'
           );
@@ -449,6 +479,33 @@ export function GarimpoProvider({ children }: { children: ReactNode }) {
       return;
     }
     setDemoWorkerRunning((prev) => !prev);
+  }, [apiReady, pushToast, queryClient]);
+
+  const toggleFollowupWorker = useCallback(() => {
+    if (apiReady) {
+      void (async () => {
+        try {
+          const res = await garimpoApi.toggleFollowupWorker();
+          void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+          void queryClient.invalidateQueries({ queryKey: ['followups'] });
+          pushToast(
+            res.followup_running ? 'Worker de Follow-up ativado' : 'Worker de Follow-up pausado',
+            res.followup_running
+              ? 'Reenvios de lembrete rodando com cadência anti-ban independente.'
+              : 'Reenvios de follow-up pausados sem afetar os disparos iniciais.',
+            res.followup_running ? 'success' : 'info'
+          );
+        } catch (err) {
+          pushToast(
+            'Erro ao alternar Worker de Follow-up',
+            err instanceof Error ? err.message : 'Tente novamente.',
+            'warning'
+          );
+        }
+      })();
+      return;
+    }
+    setDemoFollowupWorkerRunning((prev) => !prev);
   }, [apiReady, pushToast, queryClient]);
 
   const moveLeadStage = useCallback(
@@ -846,6 +903,11 @@ export function GarimpoProvider({ children }: { children: ReactNode }) {
     workerRunning,
     toggleWorker,
     nextDispatchSeconds: countdownSeconds,
+    dispatchQueueSize,
+    followupWorkerRunning,
+    toggleFollowupWorker,
+    nextFollowupSeconds: followupCountdownSeconds,
+    followupQueueSize,
     isWithinBusinessHours,
     dailyStats,
     integrationErrors,
@@ -856,6 +918,7 @@ export function GarimpoProvider({ children }: { children: ReactNode }) {
     searchProgress: prospecting.searchProgress,
     lastSearchSummary: prospecting.lastSearchSummary,
     territoryCoverage: prospecting.territoryCoverage,
+    prospectingRuns: prospecting.prospectingRuns,
     searchHistory: prospecting.searchHistory,
     clearSearchHistory: prospecting.clearSearchHistory,
     blacklist: prospecting.blacklist,

@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { LoginScreen } from '../components/LoginScreen';
 import { BlacklistModal } from '../components/prospecting/BlacklistModal';
+import { DailyProspectingHistoryPanel } from '../components/prospecting/DailyProspectingHistoryPanel';
 import { TemperatureScoreBadge } from '../components/prospecting/ProspectingBadges';
 import {
   normalizeTerritoryText,
@@ -181,5 +182,81 @@ describe('Garimpo frontend core', () => {
     expect(mapped.settings.followupEnabled).toBe(true);
     expect(mapped.settings.followupNextDay).toBe(true);
     expect(mapped.readyCount).toBe(3);
+  });
+
+  it('renders DailyProspectingHistoryPanel and filters prospected places by day', () => {
+    const todayIso = new Date().toISOString();
+    const yesterdayDt = new Date();
+    yesterdayDt.setDate(yesterdayDt.getDate() - 1);
+    const yesterdayIso = yesterdayDt.toISOString();
+
+    const onOpenChat = vi.fn();
+    const onRestore = vi.fn().mockResolvedValue(undefined);
+    const onSearchAgain = vi.fn();
+
+    render(
+      <DailyProspectingHistoryPanel
+        leads={[
+          {
+            id: 'lead-today-1',
+            companyName: 'Clínica Hoje Odonto',
+            niche: 'Clínica Odontológica',
+            city: 'Ilhéus',
+            neighborhood: 'Centro',
+            phone: '5573999001111',
+            diagnostic: 'sem_site',
+            stage: 'abordado',
+            aiActive: true,
+            lastMessageMinutesAgo: 5,
+            createdAt: todayIso,
+            messages: [],
+          },
+          {
+            id: 'lead-yest-1',
+            companyName: 'Escritório Ontem Advocacia',
+            niche: 'Advocacia',
+            city: 'Ilhéus',
+            neighborhood: 'Pontal',
+            phone: '5573999002222',
+            diagnostic: 'so_instagram',
+            stage: 'na_fila',
+            aiActive: true,
+            lastMessageMinutesAgo: 120,
+            createdAt: yesterdayIso,
+            messages: [],
+          },
+        ]}
+        runs={[
+          {
+            id: 'run-1',
+            city: 'Ilhéus',
+            niche: 'Clínica Odontológica',
+            requestedLimit: 40,
+            onlyHot: false,
+            totalFound: 18,
+            newFound: 15,
+            skippedContacted: 3,
+            exhausted: false,
+            createdAt: todayIso,
+          },
+        ]}
+        blacklist={[]}
+        onOpenChat={onOpenChat}
+        onRestoreBlacklisted={onRestore}
+        onSearchAgain={onSearchAgain}
+      />
+    );
+
+    // Today's lead and run are visible by default, yesterday's is filtered out
+    expect(screen.getByText('Clínica Hoje Odonto')).toBeInTheDocument();
+    expect(screen.queryByText('Escritório Ontem Advocacia')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Abrir chat/i }));
+    expect(onOpenChat).toHaveBeenCalledWith('lead-today-1');
+
+    // Switching to "Ontem" reveals yesterday's prospected place
+    fireEvent.click(screen.getByRole('button', { name: /Ontem/i }));
+    expect(screen.getByText('Escritório Ontem Advocacia')).toBeInTheDocument();
+    expect(screen.queryByText('Clínica Hoje Odonto')).not.toBeInTheDocument();
   });
 });

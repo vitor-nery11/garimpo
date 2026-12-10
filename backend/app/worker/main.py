@@ -57,6 +57,7 @@ __all__ = [
     'process_one_followup',
     'process_ready_debounces',
     'dispatch_loop',
+    'followup_loop',
     'debounce_loop',
     'run_worker',
 ]
@@ -73,8 +74,9 @@ CIRCUIT_BREAKER_MAX_CONSECUTIVE_FAILURES = 5
 async def _trip_circuit_breaker(
     redis_service: RedisService, *, reason: str, message: str
 ) -> None:
-    """Immediately pause the Worker and alert the frontend so leads are never dumped into DLQ."""
+    """Immediately pause BOTH workers and alert the frontend so leads are never dumped into DLQ."""
     await redis_service.set_worker_running(False)
+    await redis_service.set_followup_worker_running(False)
     await redis_service.invalidate_wa_status_cache()
     await redis_service.reset_circuit_failures()
     await redis_service.publish_event(
@@ -595,7 +597,7 @@ async def process_one_followup(
     min_global_gap_sec: int = GLOBAL_MIN_SEND_GAP_SECONDS,
 ) -> int:
     """Process at most 1 follow-up (queued manually or automatic next-day track). Returns anti-ban delay or 0 if idle."""
-    if not await redis_service.is_worker_running():
+    if not await redis_service.is_followup_worker_running():
         return 0
 
     gap = await redis_service.seconds_until_global_send_allowed(min_global_gap_sec)
@@ -734,7 +736,7 @@ async def process_one_followup(
                 return 15
 
             delay = await _compute_next_send_delay(redis_service, brain)
-            await redis_service.set_next_dispatch_at(time.time() + delay)
+            await redis_service.set_next_followup_at(time.time() + delay)
             return delay
         finally:
             await redis_service.release_lead_lock(target_lead_id, lock_token)
@@ -752,18 +754,27 @@ async def dispatch_loop(
                 evolution_service=evolution_service,
                 tz_name=settings.timezone,
             )
-            if wait_seconds <= 3:
-                fu_delay = await process_one_followup(
-                    session_factory=AsyncSessionLocal,
-                    redis_service=redis_service,
-                    evolution_service=evolution_service,
-                    tz_name=settings.timezone,
-                )
-                if fu_delay > 0:
-                    wait_seconds = fu_delay
             await asyncio.sleep(max(1, wait_seconds))
         except Exception as exc:
-            logger.exception('Erro no loop de disparos: %s', exc)
+            logger.exception('Erro no loop de disparos iniciais: %s', exc)
+            await asyncio.sleep(5)
+
+
+async def followup_loop(
+    redis_service: RedisService, evolution_service: EvolutionService
+) -> None:
+    settings = get_settings()
+    while True:
+        try:
+            fu_delay = await process_one_followup(
+                session_factory=AsyncSessionLocal,
+                redis_service=redis_service,
+                evolution_service=evolution_service,
+                tz_name=settings.timezone,
+            )
+            await asyncio.sleep(max(5, fu_delay) if fu_delay > 0 else 5)
+        except Exception as exc:
+            logger.exception('Erro no loop de follow-up: %s', exc)
             await asyncio.sleep(5)
 
 
@@ -801,12 +812,13 @@ async def run_worker() -> None:
         session_factory=AsyncSessionLocal, redis_service=redis_service
     )
     logger.info(
-        'Garimpo Worker iniciado (Disparos + Debounce IA).',
+        'Garimpo Worker iniciado (Disparos Iniciais + Follow-up + Debounce IA).',
         extra={'event': 'worker_started'},
     )
     try:
         await asyncio.gather(
             dispatch_loop(redis_service, evolution_service),
+            followup_loop(redis_service, evolution_service),
             debounce_loop(redis_service, evolution_service, ai_service),
         )
     finally:

@@ -40,6 +40,7 @@ export interface Lead {
   dispatchAttempts?: number;
   followupCount?: number;
   lastFollowupAt?: string;
+  createdAt?: string;
   messages: ChatMessage[];
   rating?: number;
   reviewsCount?: number;
@@ -94,6 +95,19 @@ export interface ProspectingSearchHistoryItem {
   totalFound: number;
   hotFound: number;
   timestamp: string;
+}
+
+export interface ProspectingRunItem {
+  id: string;
+  city: string;
+  niche: string;
+  requestedLimit: number;
+  onlyHot: boolean;
+  totalFound: number;
+  newFound: number;
+  skippedContacted: number;
+  exhausted: boolean;
+  createdAt: string;
 }
 
 export interface MessageTemplate {

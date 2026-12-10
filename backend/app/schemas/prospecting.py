@@ -131,3 +131,18 @@ class TerritoryCoverageResponse(BaseModel):
     total_dispatched: int
     total_dismissed: int
     territories: list[TerritoryCoverageItem] = Field(default_factory=list)
+
+
+class ProspectingRunOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    city: str
+    niche: str
+    requested_limit: int
+    only_hot: bool
+    total_found: int
+    new_found: int
+    skipped_contacted: int
+    exhausted: bool
+    created_at: datetime

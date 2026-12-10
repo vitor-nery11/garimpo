@@ -66,6 +66,7 @@ export function useGarimpoEvents({ enabled, onEvent }: UseGarimpoEventsOptions) 
           void queryClient.invalidateQueries({ queryKey: ['followups'] });
         } else if (parsed.type === 'prospecting_completed') {
           void queryClient.invalidateQueries({ queryKey: ['territory-coverage'] });
+          void queryClient.invalidateQueries({ queryKey: ['prospecting-runs'] });
         } else if (
           parsed.type === 'worker_toggled' ||
           parsed.type === 'circuit_breaker_tripped'

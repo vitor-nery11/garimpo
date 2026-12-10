@@ -14,6 +14,7 @@ import {
   RefreshCw,
   RotateCcw,
   Search,
+  Send,
   X,
 } from 'lucide-react';
 import { useGarimpo } from '../context/GarimpoContext';
@@ -57,6 +58,11 @@ export function Layout({ children }: { children: ReactNode }) {
     workerRunning,
     toggleWorker,
     nextDispatchSeconds,
+    dispatchQueueSize,
+    followupWorkerRunning,
+    toggleFollowupWorker,
+    nextFollowupSeconds,
+    followupQueueSize,
     isWithinBusinessHours,
     connectionConfig,
     toasts,
@@ -73,16 +79,32 @@ export function Layout({ children }: { children: ReactNode }) {
   });
   const followupReadyCount = followupBadgeQuery.data?.readyCount ?? 0;
 
-  const workerStatusText = !connectionConfig.whatsappConnected
+  const dispatchActive =
+    workerRunning && isWithinBusinessHours && connectionConfig.whatsappConnected;
+
+  const dispatchStatusText = !connectionConfig.whatsappConnected
     ? 'WhatsApp desconectado'
     : !workerRunning
-      ? 'Pausado manualmente'
+      ? `Pausado · ${dispatchQueueSize} na fila`
       : !isWithinBusinessHours
-        ? 'Fora do horário comercial'
-        : `Próximo em ${formatCountdown(nextDispatchSeconds)}`;
+        ? `Fora do horário · ${dispatchQueueSize} na fila`
+        : nextDispatchSeconds > 0
+          ? `Em ${formatCountdown(nextDispatchSeconds)} · ${dispatchQueueSize} na fila`
+          : `Aguardando · ${dispatchQueueSize} na fila`;
 
-  const workerActive =
-    workerRunning && isWithinBusinessHours && connectionConfig.whatsappConnected;
+  const followupActive =
+    followupWorkerRunning && isWithinBusinessHours && connectionConfig.whatsappConnected;
+
+  const followupPendingTotal = followupQueueSize + followupReadyCount;
+  const followupStatusText = !connectionConfig.whatsappConnected
+    ? 'WhatsApp desconectado'
+    : !followupWorkerRunning
+      ? `Pausado · ${followupPendingTotal} pendente(s)`
+      : !isWithinBusinessHours
+        ? `Fora do horário · ${followupPendingTotal} pendente(s)`
+        : nextFollowupSeconds > 0
+          ? `Em ${formatCountdown(nextFollowupSeconds)} · ${followupPendingTotal} pend.`
+          : `Ativo · ${followupPendingTotal} pendente(s)`;
 
   const isWidePage = activeTab === 'kanban' || activeTab === 'chat';
 
@@ -195,38 +217,89 @@ export function Layout({ children }: { children: ReactNode }) {
           {renderNavSection('config', 'Configurações')}
         </nav>
 
-        {/* Bottom Worker & System Status */}
+        {/* Bottom Workers & System Status */}
         <div className="p-2.5 border-t border-[#2B2B2B] space-y-2">
-          <div className="rounded-md bg-[#191919] border border-[#2C2C2C] p-2.5 space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 min-w-0">
+          <div className="px-1 text-[10.5px] font-medium uppercase tracking-wider text-[#6F6E69] select-none">
+            Workers
+          </div>
+
+          {/* Card 1: Disparos Iniciais */}
+          <div className="rounded-md bg-[#191919] border border-[#2C2C2C] p-2.5 space-y-1.5">
+            <div className="flex items-center justify-between gap-1.5">
+              <div className="flex items-center gap-1.5 min-w-0">
                 <span
                   className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                    workerActive ? 'bg-[#4DAB9A]' : 'bg-[#DFAB01]'
+                    !connectionConfig.whatsappConnected
+                      ? 'bg-[#E16F64]'
+                      : dispatchActive
+                        ? 'bg-[#4DAB9A]'
+                        : 'bg-[#DFAB01]'
                   }`}
                 />
-                <span className="text-xs font-medium text-[#DFDFDD] truncate">
-                  {workerActive ? 'Worker ativo' : 'Worker pausado'}
+                <Send className="w-3 h-3 text-[#8A8985] shrink-0" />
+                <span className="text-[11.5px] font-medium text-[#DFDFDD] truncate">
+                  Disparos iniciais
                 </span>
               </div>
               <button
                 type="button"
                 onClick={toggleWorker}
-                className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium bg-white/[0.06] hover:bg-white/[0.11] text-[#E6E6E5] transition-colors cursor-pointer shrink-0"
+                aria-label={workerRunning ? 'Pausar Disparos iniciais' : 'Iniciar Disparos iniciais'}
+                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10.5px] font-medium bg-white/[0.06] hover:bg-white/[0.12] text-[#E6E6E5] transition-colors cursor-pointer shrink-0"
               >
                 {workerRunning ? (
                   <>
-                    <Pause className="w-3 h-3" /> Pausar
+                    <Pause className="w-2.5 h-2.5" /> Pausar
                   </>
                 ) : (
                   <>
-                    <Play className="w-3 h-3" /> Iniciar
+                    <Play className="w-2.5 h-2.5" /> Iniciar
                   </>
                 )}
               </button>
             </div>
-            <div className="text-[11px] font-mono text-[#7F7E7A] truncate">
-              {workerStatusText}
+            <div className="text-[10.5px] font-mono text-[#7F7E7A] truncate">
+              {dispatchStatusText}
+            </div>
+          </div>
+
+          {/* Card 2: Follow-up */}
+          <div className="rounded-md bg-[#191919] border border-[#2C2C2C] p-2.5 space-y-1.5">
+            <div className="flex items-center justify-between gap-1.5">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <span
+                  className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                    !connectionConfig.whatsappConnected
+                      ? 'bg-[#E16F64]'
+                      : followupActive
+                        ? 'bg-[#7BB5E8]'
+                        : 'bg-[#DFAB01]'
+                  }`}
+                />
+                <RotateCcw className="w-3 h-3 text-[#8A8985] shrink-0" />
+                <span className="text-[11.5px] font-medium text-[#DFDFDD] truncate">
+                  Follow-up
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={toggleFollowupWorker}
+                aria-label={followupWorkerRunning ? 'Pausar Follow-up' : 'Iniciar Follow-up'}
+                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10.5px] font-medium bg-white/[0.06] hover:bg-white/[0.12] text-[#E6E6E5] transition-colors cursor-pointer shrink-0"
+              >
+                {followupWorkerRunning ? (
+                  <>
+                    <Pause className="w-2.5 h-2.5" /> Pausar
+                  </>
+                ) : (
+                  <>
+                    <Play className="w-2.5 h-2.5" /> Iniciar
+                  </>
+                )}
+              </button>
+            </div>
+            <div className="text-[10.5px] font-mono text-[#7F7E7A] truncate">
+              {followupStatusText}
             </div>
           </div>
 

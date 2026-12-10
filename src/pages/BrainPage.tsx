@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react';
 import {
   BrainCircuit,
+  CheckCircle2,
   Clock,
   Flame,
   MessageSquareCode,
   Plus,
   Save,
+  ShieldAlert,
   ShieldCheck,
   Sparkles,
   Trash2,
@@ -15,6 +17,60 @@ import { useGarimpo } from '../context/GarimpoContext';
 import type { BrainConfig } from '../types/garimpo';
 
 const TEMPLATE_VARIABLES = ['{nome_empresa}', '{cidade}', '{nicho}'] as const;
+
+const ANTIBAN_PRESETS = [
+  {
+    id: 'warmup',
+    label: 'Aquecimento',
+    hint: '15/dia · 120–240s',
+    maxDailyMessages: 15,
+    minIntervalSec: 120,
+    maxIntervalSec: 240,
+  },
+  {
+    id: 'safe',
+    label: 'Seguro (Recomendado)',
+    hint: '35/dia · 90–240s',
+    maxDailyMessages: 35,
+    minIntervalSec: 90,
+    maxIntervalSec: 240,
+  },
+  {
+    id: 'moderate',
+    label: 'Moderado',
+    hint: '50/dia · 75–210s',
+    maxDailyMessages: 50,
+    minIntervalSec: 75,
+    maxIntervalSec: 210,
+  },
+] as const;
+
+const ACTIVE_ANTIBAN_SHIELDS = [
+  {
+    title: 'Freio de loop de bot / URA',
+    detail: 'Silencia URA (2+ opções) sem setor comercial e pausa IA em erro de bot.',
+  },
+  {
+    title: 'Saída imediata em recusa / opt-out',
+    detail: 'Nunca insiste; envia 1 despedida educada (ou silêncio) e marca Sem interesse.',
+  },
+  {
+    title: 'Disjuntor automático (Circuit Breaker)',
+    detail: 'Pausa Disparos e Follow-up ao detectar queda do WhatsApp (0 leads na DLQ).',
+  },
+  {
+    title: 'Espaçamento global & pausa de lote',
+    detail: 'Mín. 45s entre qualquer envio + descanso de 12–18 min a cada 7 envios.',
+  },
+  {
+    title: 'Digitação humanizada',
+    detail: 'Status "digitando..." proporcional ao tamanho do texto (2,5s a 12s).',
+  },
+  {
+    title: 'Validação 1-a-1 & trava de 7 dias',
+    detail: 'Checa 1 WhatsApp por vez antes do disparo + bloqueia auto follow-up > 7 dias.',
+  },
+] as const;
 
 export function BrainPage() {
   const { brainConfig, updateBrainConfig } = useGarimpo();
@@ -84,20 +140,35 @@ export function BrainPage() {
   };
 
   const safetyAssessment =
-    form.minIntervalSec >= 60 && form.maxDailyMessages <= 80 && form.templates.length >= 3
+    form.minIntervalSec >= 90 && form.maxDailyMessages <= 40 && form.templates.length >= 3
       ? {
+          level: 'low' as const,
           label: 'Risco baixo',
+          hint: 'Cadência conservadora recomendada para evitar bloqueios.',
           badgeClass: 'bg-[#1F3329] text-[#7CC49A]',
         }
-      : form.minIntervalSec >= 30 && form.maxDailyMessages <= 120
+      : form.minIntervalSec >= 60 && form.maxDailyMessages <= 65 && form.templates.length >= 2
         ? {
+            level: 'medium' as const,
             label: 'Risco moderado',
+            hint: 'Recomendado apenas para chips aquecidos. Para maior segurança, use ≤ 40/dia e ≥ 90s.',
             badgeClass: 'bg-[#392E1E] text-[#E9B96E]',
           }
         : {
+            level: 'high' as const,
             label: 'Risco alto',
+            hint: 'Volume alto ou intervalo muito curto aumenta muito a chance de bloqueio no WhatsApp.',
             badgeClass: 'bg-[#3B2322] text-[#F19A96]',
           };
+
+  const applyAntiBanPreset = (preset: (typeof ANTIBAN_PRESETS)[number]) => {
+    setForm((prev) => ({
+      ...prev,
+      maxDailyMessages: preset.maxDailyMessages,
+      minIntervalSec: preset.minIntervalSec,
+      maxIntervalSec: preset.maxIntervalSec,
+    }));
+  };
 
   const previewTemplate =
     form.templates.find((t) => t.id === focusedTemplateId) ?? form.templates[0];
@@ -230,6 +301,39 @@ export function BrainPage() {
                 </span>
               </div>
 
+              {/* Quick Safety Presets */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] text-[#8A8985]">Perfis rápidos de cadência</span>
+                  <span className="text-[11px] text-[#6F6E69]">Clique e salve para aplicar</span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  {ANTIBAN_PRESETS.map((preset) => {
+                    const isSelected =
+                      form.maxDailyMessages === preset.maxDailyMessages &&
+                      form.minIntervalSec === preset.minIntervalSec &&
+                      form.maxIntervalSec === preset.maxIntervalSec;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() => applyAntiBanPreset(preset)}
+                        className={`text-left px-2.5 py-2 rounded-md border transition-colors cursor-pointer ${
+                          isSelected
+                            ? 'bg-white/[0.08] border-[#4A4A4A] text-[#EFEFEF]'
+                            : 'bg-[#191919] border-[#2C2C2C] text-[#B4B4B2] hover:border-[#3F3F3F] hover:text-[#EFEFEF]'
+                        }`}
+                      >
+                        <div className="text-xs font-medium leading-tight">{preset.label}</div>
+                        <div className="text-[11px] font-mono text-[#7F7E7A] mt-0.5">
+                          {preset.hint}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="space-y-1">
                   <label className="flex items-center gap-1.5 text-xs text-[#9B9A97]">
@@ -300,6 +404,48 @@ export function BrainPage() {
                       className="w-full px-3 py-1.5 rounded-md bg-[#191919] border border-[#2F2F2F] text-[13px] font-mono text-[#EFEFEF] focus:outline-none focus:border-[#525252]"
                     />
                   </div>
+                </div>
+              </div>
+
+              {safetyAssessment.level !== 'low' && (
+                <div
+                  className={`rounded-md px-3 py-2 text-xs flex items-start gap-2 border ${
+                    safetyAssessment.level === 'high'
+                      ? 'bg-[#261B1A] border-[#472B29] text-[#F19A96]'
+                      : 'bg-[#241E15] border-[#47381F] text-[#E9B96E]'
+                  }`}
+                >
+                  <ShieldAlert className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                  <span>{safetyAssessment.hint}</span>
+                </div>
+              )}
+
+              {/* Active Anti-Ban v2 Shields Checklist */}
+              <div className="pt-3 border-t border-[#2B2B2B] space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-[#DFDFDD]">
+                    Blindagens Anti-Ban v2 ativas ({ACTIVE_ANTIBAN_SHIELDS.length})
+                  </span>
+                  <span className="inline-flex items-center gap-1 text-[10.5px] font-mono text-[#7CC49A] bg-[#1F3329] px-2 py-0.5 rounded">
+                    <CheckCircle2 className="w-3 h-3" />
+                    Automático no Worker & IA
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {ACTIVE_ANTIBAN_SHIELDS.map((shield) => (
+                    <div
+                      key={shield.title}
+                      className="rounded-md bg-[#191919] border border-[#2B2B2B] px-2.5 py-2 space-y-0.5"
+                    >
+                      <div className="flex items-center gap-1.5 text-[11.5px] font-medium text-[#EFEFEF]">
+                        <span className="w-1.5 h-1.5 rounded-full bg-[#4DAB9A] shrink-0" />
+                        <span className="truncate">{shield.title}</span>
+                      </div>
+                      <p className="text-[11px] text-[#8A8985] leading-snug pl-3">
+                        {shield.detail}
+                      </p>
+                    </div>
+                  ))}
                 </div>
               </div>
             </div>

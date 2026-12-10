@@ -13,7 +13,9 @@ from app.core.config import get_settings
 DISPATCH_QUEUE_KEY = 'garimpo:dispatch_queue'
 FOLLOWUP_QUEUE_KEY = 'garimpo:followup_queue'
 WORKER_RUNNING_KEY = 'garimpo:worker:running'
+FOLLOWUP_WORKER_RUNNING_KEY = 'garimpo:worker:followup_running'
 NEXT_DISPATCH_AT_KEY = 'garimpo:worker:next_dispatch_at'
+NEXT_FOLLOWUP_AT_KEY = 'garimpo:worker:next_followup_at'
 DEBOUNCE_PENDING_SET = 'garimpo:debounce:pending_leads'
 DEBOUNCE_BUFFER_PREFIX = 'garimpo:debounce:buffer:'
 DEBOUNCE_UNTIL_PREFIX = 'garimpo:debounce:until:'
@@ -139,11 +141,30 @@ class RedisService:
     async def set_worker_running(self, running: bool) -> None:
         await self.client.set(WORKER_RUNNING_KEY, '1' if running else '0')
 
+    async def is_followup_worker_running(self) -> bool:
+        val = await self.client.get(FOLLOWUP_WORKER_RUNNING_KEY)
+        if val is None:
+            return await self.is_worker_running()
+        return val == '1'
+
+    async def set_followup_worker_running(self, running: bool) -> None:
+        await self.client.set(FOLLOWUP_WORKER_RUNNING_KEY, '1' if running else '0')
+
     async def set_next_dispatch_at(self, epoch_seconds: float) -> None:
         await self.client.set(NEXT_DISPATCH_AT_KEY, str(epoch_seconds))
 
     async def get_next_dispatch_seconds(self) -> int:
         val = await self.client.get(NEXT_DISPATCH_AT_KEY)
+        if not val:
+            return 0
+        remaining = int(float(val) - time.time())
+        return max(0, remaining)
+
+    async def set_next_followup_at(self, epoch_seconds: float) -> None:
+        await self.client.set(NEXT_FOLLOWUP_AT_KEY, str(epoch_seconds))
+
+    async def get_next_followup_seconds(self) -> int:
+        val = await self.client.get(NEXT_FOLLOWUP_AT_KEY)
         if not val:
             return 0
         remaining = int(float(val) - time.time())

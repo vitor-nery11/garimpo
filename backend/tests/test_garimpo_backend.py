@@ -2045,6 +2045,14 @@ async def test_antiban_v2_shields_and_batch_dlq_recovery(test_env, monkeypatch):
         assert len(r_search.json()) > 0
         evolution_mock.check_whatsapp_numbers.assert_not_awaited()
 
+        # Verify persisted prospecting runs endpoint returns the search run
+        r_runs = await client.get('/api/v1/prospecting/runs')
+        assert r_runs.status_code == 200
+        runs_data = r_runs.json()
+        assert len(runs_data) >= 1
+        assert runs_data[0]['city'] == 'Ilhéus'
+        assert runs_data[0]['niche'] == 'Clínica Odontológica'
+
         # Open 24h business window for deterministic worker tests
         r_brain = await client.get('/api/v1/settings/brain')
         bp = r_brain.json()
@@ -2163,6 +2171,25 @@ async def test_antiban_v2_shields_and_batch_dlq_recovery(test_env, monkeypatch):
         assert r_cb_after.json()['dispatch_attempts'] == 0
         assert r_cb_after.json()['stage'] == 'na_fila'
         assert lead_cb_id in await redis_service.queued_lead_ids()
+
+        # 6f. Independent Dispatch vs Follow-up worker toggles
+        assert await redis_service.is_worker_running() is False
+        assert await redis_service.is_followup_worker_running() is False
+
+        r_fu_on = await client.post('/api/v1/worker/followup/toggle')
+        assert r_fu_on.status_code == 200
+        assert r_fu_on.json() == {'followup_running': True}
+
+        r_dash = await client.get('/api/v1/dashboard')
+        assert r_dash.status_code == 200
+        w = r_dash.json()['worker']
+        assert w['running'] is False
+        assert w['followup_running'] is True
+
+        r_fu_off = await client.post('/api/v1/worker/followup/toggle')
+        assert r_fu_off.status_code == 200
+        assert r_fu_off.json() == {'followup_running': False}
+
 
 
 

@@ -10,6 +10,7 @@ import type {
   Lead,
   ProspectingCandidate,
   ProspectingJobProgress,
+  ProspectingRunItem,
   ProspectingSearchHistoryItem,
   ProspectingSearchOptions,
   TerritoryCoverageItem,
@@ -59,6 +60,31 @@ export function useProspecting({
     enabled: backendMode === 'api',
     staleTime: 10000,
   });
+
+  const runsQuery = useQuery({
+    queryKey: ['prospecting-runs'],
+    queryFn: () => garimpoApi.listProspectingRuns(120),
+    enabled: backendMode === 'api',
+    staleTime: 10000,
+  });
+
+  const prospectingRuns: ProspectingRunItem[] = useMemo(() => {
+    if (backendMode === 'api' && runsQuery.data) {
+      return runsQuery.data;
+    }
+    return searchHistory.map((h) => ({
+      id: h.id,
+      city: h.city,
+      niche: h.niche,
+      requestedLimit: h.limit,
+      onlyHot: h.onlyHot,
+      totalFound: h.totalFound,
+      newFound: h.totalFound,
+      skippedContacted: 0,
+      exhausted: false,
+      createdAt: h.timestamp,
+    }));
+  }, [backendMode, runsQuery.data, searchHistory]);
 
   const territoryCoverage: TerritoryCoverageSummary = useMemo(() => {
     if (backendMode === 'api' && coverageQuery.data) {
@@ -345,6 +371,7 @@ export function useProspecting({
             recordSearchHistory(city, niche, limit, onlyHot, results);
             void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
             void queryClient.invalidateQueries({ queryKey: ['territory-coverage'] });
+            void queryClient.invalidateQueries({ queryKey: ['prospecting-runs'] });
 
             const hotCount = results.filter(
               (r) => !r.alreadyQueued && r.temperature === 'quente'
@@ -464,6 +491,7 @@ export function useProspecting({
         stage: 'na_fila',
         aiActive: true,
         lastMessageMinutesAgo: 0,
+        createdAt: new Date().toISOString(),
         messages: [],
         rating: c.rating ?? undefined,
         reviewsCount: c.reviewsCount,
@@ -489,6 +517,7 @@ export function useProspecting({
     searchProgress,
     lastSearchSummary,
     territoryCoverage,
+    prospectingRuns,
     searchHistory,
     clearSearchHistory,
     blacklist,
