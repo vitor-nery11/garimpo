@@ -4,6 +4,10 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { LoginScreen } from '../components/LoginScreen';
 import { BlacklistModal } from '../components/prospecting/BlacklistModal';
 import { TemperatureScoreBadge } from '../components/prospecting/ProspectingBadges';
+import {
+  normalizeTerritoryText,
+  TerritoryCoveragePanel,
+} from '../components/prospecting/TerritoryCoveragePanel';
 import { mapApiIntegrationErrors, mapApiLead } from '../services/api';
 import { pathToTab, TAB_TO_PATH } from '../utils/storage';
 
@@ -97,5 +101,59 @@ describe('Garimpo frontend core', () => {
     await waitFor(() => {
       expect(onRestore).toHaveBeenCalledWith('b-1');
     });
+  });
+
+  it('normalizes territories and renders TerritoryCoveragePanel', () => {
+    expect(normalizeTerritoryText('Ilhéus, BA', true)).toBe('ilheus');
+    expect(normalizeTerritoryText('Vitoria da conquista - BA', true)).toBe(
+      'vitoria da conquista'
+    );
+
+    const onSearchNew = vi.fn();
+    const onOpenKanban = vi.fn();
+
+    render(
+      <TerritoryCoveragePanel
+        coverage={{
+          totalTerritories: 1,
+          totalUniqueLeads: 21,
+          totalDispatched: 20,
+          totalDismissed: 4,
+          territories: [
+            {
+              key: 'ilheus::escritorio de advocacia',
+              city: 'Ilhéus, BA',
+              niche: 'Escritório de Advocacia',
+              cityNorm: 'ilheus',
+              nicheNorm: 'escritorio de advocacia',
+              totalLeads: 21,
+              naFila: 1,
+              abordado: 15,
+              emConversaIa: 4,
+              assumirConversa: 1,
+              propostaFechado: 0,
+              semInteresse: 0,
+              dispatchedTotal: 20,
+              repliedTotal: 5,
+              searchesCount: 2,
+              lastSearchedAt: new Date().toISOString(),
+              lastDispatchedAt: new Date().toISOString(),
+              exhausted: true,
+              status: 'saturado',
+              neighborhoods: ['Centro', 'Pontal'],
+            },
+          ],
+        }}
+        onSearchNewInTerritory={onSearchNew}
+        onOpenKanban={onOpenKanban}
+      />
+    );
+
+    expect(screen.getByText('Ilhéus, BA')).toBeInTheDocument();
+    expect(screen.getByText('Saturado no Maps')).toBeInTheDocument();
+    expect(screen.getByText('Pontal')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Buscar inéditos/i }));
+    expect(onSearchNew).toHaveBeenCalledTimes(1);
   });
 });

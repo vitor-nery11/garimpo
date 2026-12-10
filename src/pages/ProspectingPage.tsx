@@ -11,11 +11,13 @@ import {
   Globe,
   History,
   Loader2,
+  Map,
   MapPin,
   MessageCircle,
   MessageCircleOff,
   Search,
   Send,
+  ShieldCheck,
   Smartphone,
   Star,
 } from 'lucide-react';
@@ -25,11 +27,16 @@ import {
   FilterTab,
   TemperatureScoreBadge,
 } from '../components/prospecting/ProspectingBadges';
+import {
+  normalizeTerritoryText,
+  TerritoryCoveragePanel,
+} from '../components/prospecting/TerritoryCoveragePanel';
 import { useGarimpo } from '../context/GarimpoContext';
 import type {
   LeadTemperature,
   ProspectingCandidate,
   SiteDiagnostic,
+  TerritoryCoverageItem,
 } from '../types/garimpo';
 
 const QUICK_NICHES = [
@@ -91,6 +98,8 @@ export function ProspectingPage() {
     searchResults,
     isSearching,
     searchProgress,
+    lastSearchSummary,
+    territoryCoverage,
     searchHistory,
     clearSearchHistory,
     blacklist,
@@ -101,11 +110,24 @@ export function ProspectingPage() {
     setActiveTab,
   } = useGarimpo();
 
+  const [viewMode, setViewMode] = useState<'search' | 'territories'>('search');
   const [city, setCity] = useState('São Paulo');
   const [niche, setNiche] = useState('Clínica Odontológica');
   const [limit, setLimit] = useState<number>(15);
   const [onlyHot, setOnlyHot] = useState<boolean>(false);
   const [auditWebsites, setAuditWebsites] = useState<boolean>(true);
+  const [skipAlreadyContacted, setSkipAlreadyContacted] = useState<boolean>(true);
+
+  const matchingTerritory = useMemo(() => {
+    const cNorm = normalizeTerritoryText(city, true);
+    const nNorm = normalizeTerritoryText(niche);
+    if (!cNorm || !nNorm) return null;
+    return (
+      territoryCoverage.territories.find(
+        (t) => t.cityNorm === cNorm && t.nicheNorm === nNorm
+      ) ?? null
+    );
+  }, [city, niche, territoryCoverage.territories]);
 
   const [temperatureFilter, setTemperatureFilter] = useState<'all' | LeadTemperature>('all');
   const [diagnosticFilter, setDiagnosticFilter] = useState<DiagnosticFilterValue>('all');
@@ -195,7 +217,24 @@ export function ProspectingPage() {
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    runProspectingSearch(city, niche, limit, { onlyHot, auditWebsites });
+    setViewMode('search');
+    runProspectingSearch(city, niche, limit, {
+      onlyHot,
+      auditWebsites,
+      skipAlreadyContacted,
+    });
+  };
+
+  const handleSearchNewInTerritory = (item: TerritoryCoverageItem) => {
+    setCity(item.city);
+    setNiche(item.niche);
+    setSkipAlreadyContacted(true);
+    setViewMode('search');
+    runProspectingSearch(item.city, item.niche, limit, {
+      onlyHot,
+      auditWebsites,
+      skipAlreadyContacted: true,
+    });
   };
 
   const handleReplaySearch = (item: {
@@ -208,9 +247,11 @@ export function ProspectingPage() {
     setNiche(item.niche);
     setLimit(item.limit);
     setOnlyHot(item.onlyHot);
+    setViewMode('search');
     runProspectingSearch(item.city, item.niche, item.limit, {
       onlyHot: item.onlyHot,
       auditWebsites,
+      skipAlreadyContacted,
     });
   };
 
@@ -253,6 +294,46 @@ export function ProspectingPage() {
         </div>
       </div>
 
+      {/* View Switcher: Nova Busca vs Locais já Prospectados */}
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          onClick={() => setViewMode('search')}
+          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer ${
+            viewMode === 'search'
+              ? 'bg-white/[0.1] text-[#EFEFEF] border border-[#3E3E3E]'
+              : 'bg-[#202020] text-[#9B9A97] border border-[#2C2C2C] hover:text-[#EFEFEF]'
+          }`}
+        >
+          <Search className="w-3.5 h-3.5" />
+          Nova Busca & Resultados
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setViewMode('territories')}
+          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer ${
+            viewMode === 'territories'
+              ? 'bg-white/[0.1] text-[#EFEFEF] border border-[#3E3E3E]'
+              : 'bg-[#202020] text-[#9B9A97] border border-[#2C2C2C] hover:text-[#EFEFEF]'
+          }`}
+        >
+          <Map className="w-3.5 h-3.5 text-[#7CC49A]" />
+          Locais já Prospectados
+          <span className="px-1.5 py-0.5 rounded bg-white/[0.08] font-mono text-[11px] text-[#DFDFDD]">
+            {territoryCoverage.totalTerritories}
+          </span>
+        </button>
+      </div>
+
+      {viewMode === 'territories' ? (
+        <TerritoryCoveragePanel
+          coverage={territoryCoverage}
+          onSearchNewInTerritory={handleSearchNewInTerritory}
+          onOpenKanban={() => setActiveTab('kanban')}
+        />
+      ) : (
+      <>
       {/* Search Form */}
       <form
         onSubmit={handleSubmit}
@@ -346,6 +427,17 @@ export function ProspectingPage() {
             <label className="inline-flex items-center gap-2 text-xs text-[#DFDFDD] cursor-pointer select-none">
               <input
                 type="checkbox"
+                checked={skipAlreadyContacted}
+                onChange={(e) => setSkipAlreadyContacted(e.target.checked)}
+                className="w-3.5 h-3.5 rounded accent-[#7CC49A] cursor-pointer"
+              />
+              <ShieldCheck className="w-3.5 h-3.5 text-[#7CC49A]" />
+              <span>Pular locais já prospectados/abordados</span>
+            </label>
+
+            <label className="inline-flex items-center gap-2 text-xs text-[#DFDFDD] cursor-pointer select-none">
+              <input
+                type="checkbox"
                 checked={onlyHot}
                 onChange={(e) => setOnlyHot(e.target.checked)}
                 className="w-3.5 h-3.5 rounded accent-[#F2A36B] cursor-pointer"
@@ -384,6 +476,66 @@ export function ProspectingPage() {
             ))}
           </div>
         </div>
+
+        {/* Smart Alert if City + Niche was already prospected */}
+        {matchingTerritory && (
+          <div
+            className={`rounded-md px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs border ${
+              matchingTerritory.status === 'saturado'
+                ? 'bg-[#292014] border-[#4A381D] text-[#E9B96E]'
+                : 'bg-[#1A2621] border-[#2C4539] text-[#9ED4B4]'
+            }`}
+          >
+            <div className="flex items-start sm:items-center gap-2">
+              <Map className="w-3.5 h-3.5 shrink-0 mt-0.5 sm:mt-0" />
+              <span>
+                Você já prospectou <strong>{matchingTerritory.niche}</strong> em{' '}
+                <strong>{matchingTerritory.city}</strong>: {matchingTerritory.totalLeads} no funil (
+                {matchingTerritory.dispatchedTotal} já abordados, {matchingTerritory.repliedTotal}{' '}
+                responderam).{' '}
+                {matchingTerritory.status === 'saturado'
+                  ? 'A última busca esgotou inéditos — tente especificar um bairro diferente ou cidade vizinha.'
+                  : skipAlreadyContacted
+                    ? 'Vamos pular automaticamente esses locais e buscar apenas empresas novas mais fundo no Maps.'
+                    : 'Ative "Pular locais já prospectados" para não repetir esses contatos.'}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setViewMode('territories')}
+              className="text-[11px] font-medium underline underline-offset-2 shrink-0 cursor-pointer hover:text-white"
+            >
+              Ver mapa completo
+            </button>
+          </div>
+        )}
+
+        {/* Post-Search Summary Banner when duplicates were skipped or region exhausted */}
+        {!isSearching &&
+          lastSearchSummary &&
+          (lastSearchSummary.skippedAlreadyContacted > 0 || lastSearchSummary.exhausted) && (
+            <div className="rounded-md bg-[#1B1D22] border border-[#2F3542] px-3.5 py-2.5 text-xs text-[#C7D2E5] flex flex-wrap items-center justify-between gap-2">
+              <span>
+                {lastSearchSummary.newFound === 0 ? (
+                  <>
+                    <strong>Nenhum local inédito restante</strong> para{' '}
+                    <strong>{lastSearchSummary.niche}</strong> em{' '}
+                    <strong>{lastSearchSummary.city}</strong> (
+                    {lastSearchSummary.skippedAlreadyContacted} já abordados/descartados foram
+                    pulados). Experimente buscar por um <strong>bairro específico</strong> ou uma{' '}
+                    <strong>cidade vizinha</strong>.
+                  </>
+                ) : (
+                  <>
+                    Encontradas <strong>{lastSearchSummary.newFound} empresas inéditas</strong> em{' '}
+                    <strong>{lastSearchSummary.city}</strong> —{' '}
+                    <strong>{lastSearchSummary.skippedAlreadyContacted}</strong> empresas já
+                    abordadas/descartadas foram puladas automaticamente.
+                  </>
+                )}
+              </span>
+            </div>
+          )}
 
         {/* Recent Searches History */}
         {searchHistory.length > 0 && (
@@ -827,6 +979,8 @@ export function ProspectingPage() {
       </div>
 
       {/* Blacklist Modal */}
+      </>
+      )}
       <BlacklistModal
         open={blacklistModalOpen}
         blacklist={blacklist}

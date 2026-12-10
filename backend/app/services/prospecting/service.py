@@ -16,6 +16,7 @@ from app.services.prospecting.scoring import (
     score_and_rank_candidates,
 )
 from app.services.prospecting.site_audit import classify_website, is_free_site_url
+from app.services.prospecting.territory import normalize_company_key
 
 logger = logging.getLogger('garimpo.prospecting')
 
@@ -33,6 +34,12 @@ def _extract_neighborhood_from_address(address: str) -> str:
 class ProspectingService:
     """Fetches local B2B establishments via Playwright (Google Maps), Google Places API, or Serper.dev."""
 
+    def __init__(self) -> None:
+        self.last_skipped_contacted: int = 0
+        self.last_feed_exhausted: bool = False
+        self._current_skip_company_keys: set[str] = set()
+        self._current_skip_already_contacted: bool = False
+
     async def search(
         self,
         *,
@@ -43,14 +50,32 @@ class ProspectingService:
         api_key: str,
         existing_phones: set[str],
         dismissed_phones: set[str] | None = None,
+        existing_company_keys: set[str] | None = None,
         only_hot: bool = False,
+        skip_already_contacted: bool = True,
     ) -> list[ProspectingCandidateOut]:
         dismissed = dismissed_phones or set()
-        fetch_limit = (
-            min(max(limit * 2 + 10, 25), 90)
-            if only_hot
-            else (min(limit + len(dismissed), 80) if dismissed else limit)
+        known_names = existing_company_keys or set()
+        self.last_skipped_contacted = 0
+        self.last_feed_exhausted = False
+
+        extra_buffer = (
+            min(len(known_names) + len(dismissed), 60)
+            if skip_already_contacted
+            else len(dismissed)
         )
+        fetch_limit = (
+            min(max(limit * 2 + 12, limit + extra_buffer + 10), 110)
+            if only_hot
+            else (
+                min(limit + extra_buffer + 8, 100)
+                if (skip_already_contacted and (existing_phones or known_names or dismissed))
+                else (min(limit + len(dismissed), 80) if dismissed else limit)
+            )
+        )
+
+        self._current_skip_company_keys = known_names if skip_already_contacted else set()
+        self._current_skip_already_contacted = skip_already_contacted
 
         if provider == 'playwright':
             raw = await self._search_playwright(
@@ -80,14 +105,33 @@ class ProspectingService:
                 existing_phones=existing_phones,
             )
 
-        if dismissed:
-            raw = [
-                c
-                for c in raw
-                if not (set(brazil_phone_variants(c.phone)) & dismissed)
-            ]
+        filtered: list[ProspectingCandidateOut] = []
+        skipped_here = 0
+        for c in raw:
+            variants = set(brazil_phone_variants(c.phone))
+            if dismissed and (variants & dismissed):
+                skipped_here += 1
+                continue
+            is_contacted = (
+                bool(c.already_queued)
+                or bool(variants & existing_phones)
+                or (
+                    bool(known_names)
+                    and normalize_company_key(c.company_name) in known_names
+                )
+            )
+            if is_contacted:
+                c.already_queued = True
+                if skip_already_contacted:
+                    skipped_here += 1
+                    continue
+            filtered.append(c)
 
-        return raw if only_hot else raw[:limit]
+        self.last_skipped_contacted += skipped_here
+        if skip_already_contacted and len(filtered) < limit:
+            self.last_feed_exhausted = True
+
+        return filtered if only_hot else filtered[:limit]
 
     async def _search_playwright(
         self,
@@ -102,7 +146,10 @@ class ProspectingService:
 
         query = quote_plus(f'{niche} em {city}')
         maps_url = f'https://www.google.com/maps/search/{query}?hl=pt-BR'
-        target_urls_count = min(max(limit + 8, int(limit * 1.45)), 100)
+        skip_names = self._current_skip_company_keys
+        skip_already_contacted = self._current_skip_already_contacted
+        target_urls_count = min(max(limit + 8, int(limit * 1.45)), 120)
+        max_stagnant_scrolls = 14 if skip_already_contacted else 10
 
         async with async_playwright() as p:
             browser = await p.chromium.launch(
@@ -142,27 +189,41 @@ class ProspectingService:
 
                 place_urls: list[str] = []
                 seen_urls: set[str] = set()
+                skipped_feed_urls = 0
                 stagnant_scrolls = 0
 
-                while len(place_urls) < target_urls_count and stagnant_scrolls < 10:
+                while len(place_urls) < target_urls_count and stagnant_scrolls < max_stagnant_scrolls:
                     anchors = await page.locator('a.hfpxzc').all()
-                    before_count = len(place_urls)
+                    before_seen = len(seen_urls)
                     for anchor in anchors:
                         href = await anchor.get_attribute('href')
-                        if href and '/maps/place/' in href and href not in seen_urls:
-                            seen_urls.add(href)
-                            place_urls.append(href)
-                            if len(place_urls) >= target_urls_count:
-                                break
+                        if not href or '/maps/place/' not in href or href in seen_urls:
+                            continue
+                        seen_urls.add(href)
+
+                        # Fast feed-level skip: avoid opening tabs for businesses already prospected/dismissed
+                        if skip_already_contacted and skip_names:
+                            aria_name = (await anchor.get_attribute('aria-label') or '').strip()
+                            if aria_name and normalize_company_key(aria_name) in skip_names:
+                                skipped_feed_urls += 1
+                                continue
+
+                        place_urls.append(href)
+                        if len(place_urls) >= target_urls_count:
+                            break
 
                     if len(place_urls) >= target_urls_count:
                         break
 
                     stagnant_scrolls = (
-                        stagnant_scrolls + 1 if len(place_urls) == before_count else 0
+                        stagnant_scrolls + 1 if len(seen_urls) == before_seen else 0
                     )
                     await feed.evaluate('(el) => el.scrollBy(0, el.scrollHeight)')
                     await page.wait_for_timeout(900)
+
+                self.last_skipped_contacted += skipped_feed_urls
+                if stagnant_scrolls >= max_stagnant_scrolls and len(place_urls) < limit:
+                    self.last_feed_exhausted = True
 
                 await page.close()
 
@@ -217,6 +278,15 @@ class ProspectingService:
                                     reviews_count = int(
                                         match_reviews.group(1).replace('.', '')
                                     )
+                                if reviews_count is None:
+                                    rev_el = rating_box.locator(
+                                        '[aria-label*="avaliaç"], [aria-label*="review"]'
+                                    ).first
+                                    if await rev_el.count() > 0:
+                                        aria_rev = (await rev_el.get_attribute('aria-label')) or ''
+                                        m_aria = re.search(r'(\d[\d\.]*)', aria_rev)
+                                        if m_aria:
+                                            reviews_count = int(m_aria.group(1).replace('.', ''))
 
                             diagnostic, website_url, ig_handle = classify_website(website_href)
                             free_site = is_free_site_url(website_href)

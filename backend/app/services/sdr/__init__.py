@@ -5,6 +5,7 @@ from app.services.sdr.guards import (
     WRONG_CHANNEL_HEURISTIC_PHRASES,
     WRONG_CHANNEL_TOOL_SCHEMA,
     AiDecision,
+    detect_ivr_commercial_option,
     is_away_or_wait_auto_reply,
     merge_conversation_turns,
 )
@@ -19,6 +20,7 @@ __all__ = [
     'WRONG_CHANNEL_HEURISTIC_PHRASES',
     'AWAY_AUTO_REPLY_PHRASES',
     'INSTANT_AUTO_GREETING_PHRASES',
+    'detect_ivr_commercial_option',
     'is_away_or_wait_auto_reply',
     'merge_conversation_turns',
     'build_system_prompt',

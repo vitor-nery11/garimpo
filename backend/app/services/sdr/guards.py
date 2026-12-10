@@ -1,3 +1,4 @@
+import re
 from dataclasses import dataclass
 from typing import Literal
 
@@ -112,7 +113,63 @@ AWAY_AUTO_REPLY_PHRASES = (
     'horário de atendimento:',
     'horario de atendimento:',
     'pedimos, gentilmente, que aguarde',
+    'nossa equipe irá atendê-lo',
+    'nossa equipe ira atende-lo',
+    'nossa equipe irá atender',
+    'nossa equipe ira atender',
+    'será avaliada pela nossa equipe',
+    'sera avaliada pela nossa equipe',
+    'responder quando disponível',
+    'responder quando disponivel',
+    'assim que possível um de nossos',
+    'em breve um de nossos',
 )
+
+IVR_OPTION_LINE_RE = re.compile(r'^\s*\*?(\d{1,2})\*?\s*[-–—.):\]]\s*(.+)$')
+IVR_COMMERCIAL_KEYWORDS = (
+    'apresentar meu serviço',
+    'apresentar meu servico',
+    'oferecer serviço',
+    'oferecer servico',
+    'fornecedor',
+    'parceria',
+    'comercial',
+    'outros assuntos',
+    'outro assunto',
+    'falar com atendente',
+    'falar com a equipe',
+)
+
+
+def detect_ivr_commercial_option(history: list[Message]) -> str | None:
+    """Detect numbered WhatsApp IVR menus (e.g. '5 - Quero apresentar meu serviço') and return just the digit."""
+    ai_messages = [m for m in history if m.sender in ('ai', 'user')]
+    if not ai_messages:
+        return None
+
+    turns = merge_conversation_turns(history)
+    last_lead_text = next(
+        (text for role, text in reversed(turns) if role == 'lead'), ''
+    )
+    if not last_lead_text:
+        return None
+
+    options: list[tuple[str, str]] = []
+    for line in last_lead_text.splitlines():
+        match = IVR_OPTION_LINE_RE.match(line)
+        if match:
+            options.append((match.group(1), match.group(2).strip().lower()))
+
+    if len(options) < 3:
+        return None
+
+    # Prefer explicit commercial/service/partnership options first, then "outros assuntos"
+    for keyword in IVR_COMMERCIAL_KEYWORDS:
+        for digit, label in options:
+            if keyword in label:
+                return digit
+
+    return None
 
 INSTANT_AUTO_GREETING_PHRASES = (
     'agradece seu contato',

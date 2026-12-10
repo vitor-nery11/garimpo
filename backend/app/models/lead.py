@@ -119,3 +119,23 @@ class DismissedProspect(Base):
     company_name: Mapped[str] = mapped_column(String(255), nullable=False)
     reason: Mapped[str] = mapped_column(String(120), nullable=False, default='')
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+
+
+class ProspectingRun(Base):
+    __tablename__ = 'prospecting_runs'
+    __table_args__ = (
+        Index('ix_prospecting_runs_city_niche', 'city_norm', 'niche_norm'),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    city: Mapped[str] = mapped_column(String(120), nullable=False)
+    niche: Mapped[str] = mapped_column(String(120), nullable=False)
+    city_norm: Mapped[str] = mapped_column(String(120), nullable=False, index=True)
+    niche_norm: Mapped[str] = mapped_column(String(120), nullable=False, index=True)
+    requested_limit: Mapped[int] = mapped_column(Integer, nullable=False, default=15)
+    only_hot: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    total_found: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    new_found: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    skipped_contacted: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    exhausted: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, index=True)

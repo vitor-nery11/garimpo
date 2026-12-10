@@ -14,6 +14,8 @@ import type {
   ProspectingJobProgress,
   ProspectingSearchOptions,
   SiteDiagnostic,
+  TerritoryCoverageItem,
+  TerritoryCoverageSummary,
 } from '../types/garimpo';
 
 const API_BASE_URL =
@@ -229,8 +231,76 @@ interface ApiProspectingJob {
   step: string;
   message: string;
   total_found: number;
+  skipped_already_contacted?: number;
+  exhausted?: boolean;
   results: ApiCandidate[];
   error?: string | null;
+}
+
+interface ApiTerritoryCoverageItem {
+  key: string;
+  city: string;
+  niche: string;
+  city_norm: string;
+  niche_norm: string;
+  total_leads: number;
+  na_fila: number;
+  abordado: number;
+  em_conversa_ia: number;
+  assumir_conversa: number;
+  proposta_fechado: number;
+  sem_interesse: number;
+  dispatched_total: number;
+  replied_total: number;
+  searches_count: number;
+  last_searched_at: string | null;
+  last_dispatched_at: string | null;
+  exhausted: boolean;
+  status: 'em_andamento' | 'saturado';
+  neighborhoods: string[];
+}
+
+interface ApiTerritoryCoverageResponse {
+  total_territories: number;
+  total_unique_leads: number;
+  total_dispatched: number;
+  total_dismissed: number;
+  territories: ApiTerritoryCoverageItem[];
+}
+
+export function mapApiTerritoryCoverage(
+  dto: ApiTerritoryCoverageResponse
+): TerritoryCoverageSummary {
+  return {
+    totalTerritories: dto.total_territories,
+    totalUniqueLeads: dto.total_unique_leads,
+    totalDispatched: dto.total_dispatched,
+    totalDismissed: dto.total_dismissed,
+    territories: (dto.territories ?? []).map(
+      (t): TerritoryCoverageItem => ({
+        key: t.key,
+        city: t.city,
+        niche: t.niche,
+        cityNorm: t.city_norm,
+        nicheNorm: t.niche_norm,
+        totalLeads: t.total_leads,
+        naFila: t.na_fila,
+        abordado: t.abordado,
+        emConversaIa: t.em_conversa_ia,
+        assumirConversa: t.assumir_conversa,
+        propostaFechado: t.proposta_fechado,
+        semInteresse: t.sem_interesse,
+        dispatchedTotal: t.dispatched_total,
+        repliedTotal: t.replied_total,
+        searchesCount: t.searches_count,
+        lastSearchedAt: t.last_searched_at,
+        lastDispatchedAt: t.last_dispatched_at,
+        exhausted: t.exhausted,
+        status: t.status,
+        neighborhoods: t.neighborhoods ?? [],
+      })
+    ),
+  };
 }
 
 export function mapApiIntegrationErrors(
@@ -432,6 +502,11 @@ export const garimpoApi = {
 
   getDashboard: () => request<ApiDashboardResponse>('/dashboard'),
 
+  getTerritoryCoverage: async (): Promise<TerritoryCoverageSummary> => {
+    const res = await request<ApiTerritoryCoverageResponse>('/prospecting/coverage');
+    return mapApiTerritoryCoverage(res);
+  },
+
   createProspectingJob: async (
     city: string,
     niche: string,
@@ -446,6 +521,7 @@ export const garimpoApi = {
         limit,
         only_hot: Boolean(options?.onlyHot),
         audit_websites: options?.auditWebsites ?? true,
+        skip_already_contacted: options?.skipAlreadyContacted ?? true,
       }),
     });
     return {
@@ -455,6 +531,8 @@ export const garimpoApi = {
       step: res.step,
       message: res.message,
       totalFound: res.total_found,
+      skippedAlreadyContacted: res.skipped_already_contacted ?? 0,
+      exhausted: Boolean(res.exhausted),
       error: res.error,
       results: (res.results ?? []).map(mapApiCandidate),
     };
@@ -471,6 +549,8 @@ export const garimpoApi = {
       step: res.step,
       message: res.message,
       totalFound: res.total_found,
+      skippedAlreadyContacted: res.skipped_already_contacted ?? 0,
+      exhausted: Boolean(res.exhausted),
       error: res.error,
       results: (res.results ?? []).map(mapApiCandidate),
     };
@@ -495,6 +575,7 @@ export const garimpoApi = {
           limit,
           only_hot: Boolean(options?.onlyHot),
           audit_websites: options?.auditWebsites ?? true,
+          skip_already_contacted: options?.skipAlreadyContacted ?? true,
         }),
       },
       240000

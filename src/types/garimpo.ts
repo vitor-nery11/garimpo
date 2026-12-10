@@ -71,6 +71,7 @@ export interface ProspectingCandidate {
 export interface ProspectingSearchOptions {
   onlyHot?: boolean;
   auditWebsites?: boolean;
+  skipAlreadyContacted?: boolean;
 }
 
 export interface DismissedProspect {
@@ -145,7 +146,48 @@ export interface ProspectingJobProgress {
   step: string;
   message: string;
   totalFound: number;
+  skippedAlreadyContacted?: number;
+  exhausted?: boolean;
   error?: string | null;
+}
+
+export interface LastSearchSummary {
+  city: string;
+  niche: string;
+  newFound: number;
+  skippedAlreadyContacted: number;
+  exhausted: boolean;
+}
+
+export interface TerritoryCoverageItem {
+  key: string;
+  city: string;
+  niche: string;
+  cityNorm: string;
+  nicheNorm: string;
+  totalLeads: number;
+  naFila: number;
+  abordado: number;
+  emConversaIa: number;
+  assumirConversa: number;
+  propostaFechado: number;
+  semInteresse: number;
+  dispatchedTotal: number;
+  repliedTotal: number;
+  searchesCount: number;
+  lastSearchedAt: string | null;
+  lastDispatchedAt: string | null;
+  exhausted: boolean;
+  status: 'em_andamento' | 'saturado';
+  neighborhoods: string[];
+}
+
+export interface TerritoryCoverageSummary {
+  totalTerritories: number;
+  totalUniqueLeads: number;
+  totalDispatched: number;
+  totalDismissed: number;
+  territories: TerritoryCoverageItem[];
 }
 
 export interface AuthState {

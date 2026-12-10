@@ -5,12 +5,13 @@ from app.services.sdr.guards import merge_conversation_turns
 
 
 def build_system_prompt(lead: Lead, brain: BrainSettings) -> str:
-    if lead.rating is not None and lead.rating >= 4.5:
-        reviews_info = f' ({lead.reviews_count} avaliações)' if lead.reviews_count else ''
-        rating_line = f'- Avaliação no Google: {lead.rating:.1f} estrelas{reviews_info}\n'
+    if lead.rating is not None and lead.rating >= 4.5 and (lead.reviews_count or 0) >= 8:
+        rating_line = (
+            f'- Avaliação no Google: {lead.rating:.1f} estrelas ({lead.reviews_count} avaliações)\n'
+        )
     else:
         rating_line = (
-            '- Avaliação no Google: Sem avaliações relevantes cadastradas '
+            '- Avaliação no Google: Sem volume relevante de avaliações '
             '(NUNCA elogie nota, estrelas ou "ótima reputação no Google"!)\n'
         )
 

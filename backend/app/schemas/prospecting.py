@@ -15,6 +15,7 @@ class ProspectingSearchRequest(BaseModel):
     limit: int = Field(default=15, ge=1, le=60)
     only_hot: bool = False
     audit_websites: bool = False
+    skip_already_contacted: bool = True
 
 
 class ProspectingCandidateOut(BaseModel):
@@ -91,5 +92,41 @@ class ProspectingJobOut(BaseModel):
     step: str = ''
     message: str = ''
     total_found: int = 0
+    skipped_already_contacted: int = 0
+    exhausted: bool = False
     results: list[ProspectingCandidateOut] = Field(default_factory=list)
     error: str | None = None
+
+
+TerritoryStatus = Literal['em_andamento', 'saturado']
+
+
+class TerritoryCoverageItem(BaseModel):
+    key: str
+    city: str
+    niche: str
+    city_norm: str
+    niche_norm: str
+    total_leads: int = 0
+    na_fila: int = 0
+    abordado: int = 0
+    em_conversa_ia: int = 0
+    assumir_conversa: int = 0
+    proposta_fechado: int = 0
+    sem_interesse: int = 0
+    dispatched_total: int = 0
+    replied_total: int = 0
+    searches_count: int = 0
+    last_searched_at: datetime | None = None
+    last_dispatched_at: datetime | None = None
+    exhausted: bool = False
+    status: TerritoryStatus = 'em_andamento'
+    neighborhoods: list[str] = Field(default_factory=list)
+
+
+class TerritoryCoverageResponse(BaseModel):
+    total_territories: int
+    total_unique_leads: int
+    total_dispatched: int
+    total_dismissed: int
+    territories: list[TerritoryCoverageItem] = Field(default_factory=list)

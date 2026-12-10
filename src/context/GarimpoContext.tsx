@@ -36,11 +36,13 @@ import type {
   DismissedProspect,
   FunnelStage,
   IntegrationErrors,
+  LastSearchSummary,
   Lead,
   ProspectingCandidate,
   ProspectingJobProgress,
   ProspectingSearchHistoryItem,
   ProspectingSearchOptions,
+  TerritoryCoverageSummary,
   ToastNotification,
 } from '../types/garimpo';
 import {
@@ -76,6 +78,8 @@ interface GarimpoContextValue {
   searchResults: ProspectingCandidate[];
   isSearching: boolean;
   searchProgress: ProspectingJobProgress | null;
+  lastSearchSummary: LastSearchSummary | null;
+  territoryCoverage: TerritoryCoverageSummary;
   searchHistory: ProspectingSearchHistoryItem[];
   clearSearchHistory: () => void;
   blacklist: DismissedProspect[];
@@ -769,6 +773,8 @@ export function GarimpoProvider({ children }: { children: ReactNode }) {
     searchResults: prospecting.searchResults,
     isSearching: prospecting.isSearching,
     searchProgress: prospecting.searchProgress,
+    lastSearchSummary: prospecting.lastSearchSummary,
+    territoryCoverage: prospecting.territoryCoverage,
     searchHistory: prospecting.searchHistory,
     clearSearchHistory: prospecting.clearSearchHistory,
     blacklist: prospecting.blacklist,

@@ -1386,6 +1386,12 @@ async def test_security_auth_masked_keys_webhook_dlq_manual_fail_and_async_job(
         assert len(r_lead_check.json()['messages']) == 0
 
         # 3. 4 failed dispatch attempts -> DLQ dispatch_error set, reconciler skips it, retry-dispatch restores it
+        r_brain = await client.get('/api/v1/settings/brain')
+        bp = r_brain.json()
+        bp['allowed_start_time'] = '00:00'
+        bp['allowed_end_time'] = '23:59'
+        await client.put('/api/v1/settings/brain', json=bp)
+
         for _ in range(4):
             await process_one_dispatch(
                 session_factory=session_factory,
@@ -1499,6 +1505,246 @@ async def test_security_auth_masked_keys_webhook_dlq_manual_fail_and_async_job(
             json={'event': 'connection.update', 'instance': 't', 'data': {}},
         )
         assert r_wh_ok.status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_territory_coverage_and_skip_already_contacted(test_env, monkeypatch):
+    app = test_env['app']
+    transport = ASGITransport(app=app)
+
+    async def fake_playwright(self, *, city, niche, limit, existing_phones):
+        return [
+            ProspectingCandidateOut(
+                id='dup-phone',
+                company_name='Escritório Já Abordado',
+                niche=niche,
+                city=city,
+                neighborhood='Centro',
+                phone='5573991002000',
+                diagnostic='sem_site',
+                rating=4.8,
+                reviews_count=50,
+            ),
+            ProspectingCandidateOut(
+                id='dup-name',
+                company_name='Advocacia Mesmo Nome',
+                niche=niche,
+                city=city,
+                neighborhood='Pontal',
+                phone='5573991009999',  # Different phone, same company name in same city
+                diagnostic='sem_site',
+                rating=4.7,
+                reviews_count=30,
+            ),
+            ProspectingCandidateOut(
+                id='brand-new',
+                company_name='Escritório 100% Inédito',
+                niche=niche,
+                city=city,
+                neighborhood='Malhado',
+                phone='5573991003000',
+                diagnostic='sem_site',
+                rating=4.9,
+                reviews_count=65,
+            ),
+        ]
+
+    monkeypatch.setattr(ProspectingService, '_search_playwright', fake_playwright)
+
+    async with AsyncClient(transport=transport, base_url='http://test') as client:
+        # Enqueue 2 existing leads using different casing/accents to test territory normalization
+        r_q = await client.post(
+            '/api/v1/prospecting/queue',
+            json={
+                'candidates': [
+                    {
+                        'company_name': 'Escritório Já Abordado',
+                        'niche': 'Escritório de Advocacia',
+                        'city': 'Ilhéus, BA',
+                        'neighborhood': 'Centro',
+                        'phone': '5573991002000',
+                        'diagnostic': 'sem_site',
+                    },
+                    {
+                        'company_name': 'Advocacia Mesmo Nome',
+                        'niche': 'escritorio de advocacia',
+                        'city': 'ilheus',
+                        'neighborhood': 'Pontal',
+                        'phone': '5573991002001',
+                        'diagnostic': 'sem_site',
+                    },
+                ]
+            },
+        )
+        assert r_q.status_code == 200
+        lead_id = r_q.json()['lead_ids'][0]
+        await client.patch(f'/api/v1/leads/{lead_id}/stage', json={'stage': 'abordado'})
+
+        # Search with skip_already_contacted=True -> only 'brand-new' must return
+        r_search = await client.post(
+            '/api/v1/prospecting/search',
+            json={
+                'city': 'Ilhéus, BA',
+                'niche': 'Escritório de Advocacia',
+                'limit': 5,
+                'skip_already_contacted': True,
+            },
+        )
+        assert r_search.status_code == 200
+        ids = [c['id'] for c in r_search.json()]
+        assert ids == ['brand-new']
+
+        # Coverage endpoint merges 'Ilhéus, BA' and 'ilheus' cleanly into 1 territory
+        r_cov = await client.get('/api/v1/prospecting/coverage')
+        assert r_cov.status_code == 200
+        cov = r_cov.json()
+        assert cov['total_territories'] == 1
+        assert cov['total_unique_leads'] == 2
+        assert cov['total_dispatched'] == 1
+        terr = cov['territories'][0]
+        assert terr['city_norm'] == 'ilheus'
+        assert terr['niche_norm'] == 'escritorio de advocacia'
+        assert terr['searches_count'] == 1
+        assert terr['exhausted'] is True
+        assert terr['status'] == 'saturado'
+        assert set(terr['neighborhoods']) == {'Centro', 'Pontal'}
+
+
+@pytest.mark.asyncio
+async def test_latest_batch_fixes_ura_solo_grammar_ig_variations_and_rating_guard():
+    from datetime import datetime, timezone
+    from app.models.lead import BrainSettings, Lead, Message
+    from app.services.ai_sdr_service import (
+        AiSdrService,
+        detect_ivr_commercial_option,
+        is_away_or_wait_auto_reply,
+    )
+    from app.services.defaults import DEFAULT_TEMPLATES
+    from app.services.prospecting_service import classify_website, is_free_site_url
+    from app.worker.templates import (
+        choose_first_message,
+        clean_company_name,
+        is_personal_professional_name,
+    )
+
+    # 1. jurisoft.site classified as free site / so_instagram
+    diag, web, _ = classify_website('https://lucas-sena.jurisoft.site/')
+    assert diag == 'so_instagram'
+    assert is_free_site_url('https://lucas-sena.jurisoft.site/') is True
+    assert web == 'https://lucas-sena.jurisoft.site/'
+
+    # 2. Clean leading 'Advogado Dr.' and solo practitioner detection + singular phrasing
+    assert clean_company_name('Advogado Dr. João Penna - Especialista em Seguros') == 'Dr. João Penna'
+    assert is_personal_professional_name('Julian Andrade | Advocacia Previdenciária') is True
+    assert is_personal_professional_name('Caliana Portugal - Advocacia e Consultoria') is True
+    assert is_personal_professional_name('Renata Mendonça | Advogada Imobiliarista') is True
+
+    lead_renata = Lead(
+        company_name='Renata Mendonça | Advogada Imobiliarista',
+        niche='Escritório de Advocacia',
+        city='Ilhéus, BA',
+        phone='5573999112465',
+        diagnostic='so_instagram',
+        rating=5.0,
+        reviews_count=2,
+    )
+    ig_msgs = {choose_first_message(lead_renata, DEFAULT_TEMPLATES, i) for i in range(3)}
+    assert len(ig_msgs) == 3  # 3 distinct anti-spam variations
+    for m in ig_msgs:
+        assert 'vocês' not in m.lower()
+        assert 'pessoal da' not in m.lower()
+
+    # 3. Never praise rating when reviews_count < 8 and never claim "abri o site"
+    lead_zero_rev = Lead(
+        company_name='JRM Advocacia - José Reinaldo Muniz',
+        niche='Escritório de Advocacia',
+        city='Ilhéus, BA',
+        phone='5573988131346',
+        diagnostic='sem_site',
+        rating=5.0,
+        reviews_count=0,
+    )
+    msg_zero = choose_first_message(lead_zero_rev, DEFAULT_TEMPLATES, 0)
+    assert 'avaliaç' not in msg_zero.lower()
+    assert 'nota excelente' not in msg_zero.lower()
+
+    lead_dead_site = Lead(
+        company_name='Nascimento e Barreto Advogados',
+        niche='Escritório de Advocacia',
+        city='Ilhéus, BA',
+        phone='5573998660673',
+        website_url='http://nascimentoebarreto.com.br/',
+        diagnostic='possui_site',
+        rating=5.0,
+        reviews_count=0,
+    )
+    for idx in range(2):
+        msg_site = choose_first_message(lead_dead_site, DEFAULT_TEMPLATES, idx)
+        assert 'abri o site' not in msg_site.lower()
+        assert 'dei uma olhada no site' not in msg_site.lower()
+        assert 'nascimentoebarreto.com.br' in msg_site
+
+    # 4. Expanded away/queue bot silence (#2 Julian & #19 Portela)
+    now = datetime.now(timezone.utc)
+    hist_julian = [
+        Message(id='a1', lead_id='l1', sender='ai', text='Olá!', created_at=now),
+        Message(
+            id='u1',
+            lead_id='l1',
+            sender='lead',
+            text='Bem-vindo(a) ao escritório do Dr. Julian Andrade. Em breve, nossa equipe irá atendê-lo(a).',
+            created_at=now,
+        ),
+    ]
+    assert is_away_or_wait_auto_reply(hist_julian) is True
+
+    hist_portela = [
+        Message(id='a2', lead_id='l2', sender='ai', text='Olá!', created_at=now),
+        Message(
+            id='u2',
+            lead_id='l2',
+            sender='lead',
+            text='Sua mensagem será avaliada pela nossa equipe. Já conectei você para que possam responder quando disponível.',
+            created_at=now,
+        ),
+    ]
+    assert is_away_or_wait_auto_reply(hist_portela) is True
+
+    # 5. Numbered IVR URA menu -> deterministic reply with ONLY the digit ("5")
+    hist_ura = [
+        Message(id='a3', lead_id='l3', sender='ai', text='Olá!', created_at=now),
+        Message(
+            id='u3',
+            lead_id='l3',
+            sender='lead',
+            text=(
+                'Por favor, digite o número da opção desejada:\n'
+                '1 - Sou cliente novo\n'
+                '2 - Já sou cliente\n'
+                '3 - Agendar consulta\n'
+                '4 - Proposta de acordo\n'
+                '5 - Quero apresentar meu serviço'
+            ),
+            created_at=now,
+        ),
+    ]
+    assert detect_ivr_commercial_option(hist_ura) == '5'
+    svc = AiSdrService()
+    brain = BrainSettings(
+        persona_prompt='SDR',
+        problem_solved='Sites',
+        common_objections='Obj',
+        handoff_triggers='preço, reunião',
+        templates=[],
+    )
+    decision = await svc.evaluate_conversation(
+        lead=lead_dead_site, history=hist_ura, brain=brain, provider='gemini', api_key=''
+    )
+    assert decision.action == 'reply'
+    assert decision.reply_text == '5'
+    assert decision.provider_used == 'ivr_router'
+
+
 
 
 

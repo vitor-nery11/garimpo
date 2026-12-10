@@ -13,6 +13,7 @@ from app.services.sdr.guards import (
     HANDOFF_TOOL_SCHEMA,
     WRONG_CHANNEL_HEURISTIC_PHRASES,
     WRONG_CHANNEL_TOOL_SCHEMA,
+    detect_ivr_commercial_option,
     is_away_or_wait_auto_reply,
     merge_conversation_turns,
 )
@@ -39,6 +40,17 @@ class AiSdrService:
                 action='ignore',
                 reason='auto_reply_ausencia',
                 provider_used='auto_reply_filter',
+                model_used='rule',
+            )
+
+        # Numbered WhatsApp IVR menu (e.g. "5 - Quero apresentar meu serviço") -> reply with ONLY the digit
+        ivr_digit = detect_ivr_commercial_option(history)
+        if ivr_digit is not None:
+            return AiDecision(
+                action='reply',
+                reply_text=ivr_digit,
+                reason=f'ivr_menu_option_{ivr_digit}',
+                provider_used='ivr_router',
                 model_used='rule',
             )
 

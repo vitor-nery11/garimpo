@@ -67,6 +67,8 @@ FREE_SITE_BUILDER_DOMAINS = (
     'menudino.com',
     'pedir.site',
     'kyte.site',
+    'jurisoft.site',
+    'jusbrasil.com.br',
 )
 
 CRITICAL_SITE_ISSUES = (

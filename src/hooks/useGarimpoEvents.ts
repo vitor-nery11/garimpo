@@ -58,6 +58,9 @@ export function useGarimpoEvents({ enabled, onEvent }: UseGarimpoEventsOptions) 
         ) {
           void queryClient.invalidateQueries({ queryKey: ['leads'] });
           void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+          void queryClient.invalidateQueries({ queryKey: ['territory-coverage'] });
+        } else if (parsed.type === 'prospecting_completed') {
+          void queryClient.invalidateQueries({ queryKey: ['territory-coverage'] });
         } else if (parsed.type === 'worker_toggled') {
           void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
         }

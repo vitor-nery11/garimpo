@@ -4,11 +4,13 @@ from urllib.parse import urlparse
 from app.models.lead import Lead
 
 PERSONAL_PREFIXES = ('dr ', 'dra ', 'dr.', 'dra.')
+LEADING_ROLE_PREFIX_RE = re.compile(
+    r'^(?:advogad[oa]|escrit[óo]rio\s+do|escrit[óo]rio\s+da)\s+(?=(?:dr\.?|dra\.?)\s+)',
+    re.IGNORECASE,
+)
 ORG_KEYWORDS = (
     'advocacia',
     'advogados',
-    'escritório',
-    'escritorio',
     'associados',
     'sociedade',
     'clínica',
@@ -26,6 +28,14 @@ ORG_KEYWORDS = (
     'contabilidade',
     'barbearia',
     'odonto',
+    'assessoria',
+    'juridica',
+    'jurídica',
+    'escritório',
+    'escritorio',
+    'padaria',
+    'cafeteria',
+    'firma',
 )
 
 MASCULINE_PREFIXES = (
@@ -105,6 +115,9 @@ def clean_company_name(company_name: str, city: str = '') -> str:
             if len(head) >= 4:
                 name = head
 
+    # Remove redundant leading role before Dr./Dra. (e.g. "Advogado Dr. João Penna" -> "Dr. João Penna")
+    name = LEADING_ROLE_PREFIX_RE.sub('', name).strip()
+
     if not any(k in name.lower() for k in ORG_KEYWORDS):
         stripped_role = SOLO_ROLE_SUFFIX_RE.sub('', name).strip(' -|,')
         if len(stripped_role.split()) >= 2:
@@ -122,28 +135,74 @@ def clean_company_name(company_name: str, city: str = '') -> str:
 
 
 def is_personal_professional_name(name: str) -> bool:
-    low = (name or '').strip().lower()
+    """Detect solo practitioners (e.g. 'Dr. João Penna', 'Julian Andrade | Advocacia', 'Caliana Portugal - Advocacia')."""
+    raw = (name or '').strip()
+    low = raw.lower()
     if any(low.startswith(p) for p in PERSONAL_PREFIXES):
+        return True
+    if LEADING_ROLE_PREFIX_RE.search(raw):
         return True
     if ('advogado' in low or 'advogada' in low) and not any(k in low for k in ORG_KEYWORDS):
         return True
+
+    # Check the primary head before '|' or '-' (e.g. "Julian Andrade | Advocacia Previdenciária")
+    cleaned_head = clean_company_name(raw)
+    head_low = cleaned_head.lower()
+    words = [w for w in cleaned_head.split() if w]
+    if (
+        2 <= len(words) <= 3
+        and '&' not in cleaned_head
+        and ' e ' not in f' {head_low} '
+        and not any(k in head_low for k in ORG_KEYWORDS)
+        and not any(w.isupper() and len(w) >= 2 for w in words)
+    ):
+        # Likely a person's full name (e.g. "Julian Andrade", "Renata Mendonça", "Caliana Portugal")
+        return True
+
     return False
+
+
+def _adapt_to_singular(text: str) -> str:
+    """Convert plural business phrasing to natural singular phrasing for solo professionals."""
+    replacements = [
+        (r'\b[Oo]\s+perfil\s+de\s+voc[eê]s\b', 'o seu perfil'),
+        (r'\bperfil\s+de\s+voc[eê]s\b', 'seu perfil'),
+        (r'\b[Aa]\s+agenda\s+de\s+voc[eê]s\b', 'a sua agenda'),
+        (r'\btrabalho\s+de\s+voc[eê]s\b', 'seu trabalho'),
+        (r'\bavalia[çc][ãa]o\s+muito\s+boa\s+de\s+voc[eê]s\b', 'sua avaliação muito boa'),
+        (r'\bVoc[eê]s\s+sentem\b', 'Você sente'),
+        (r'\bvoc[eê]s\s+sentem\b', 'você sente'),
+        (r'\bVoc[eê]s\s+t[eê]m\b', 'Você tem'),
+        (r'\bvoc[eê]s\s+t[eê]m\b', 'você tem'),
+        (r'\bvoc[eê]s\s+dependem\b', 'você depende'),
+        (r'\bj[áa]\s+conseguem\b', 'já consegue'),
+        (r'\bainda\s+n[ãa]o\s+t[eê]m\b', 'ainda não tem'),
+        (r'\bvoc[eê]s\b', 'você'),
+    ]
+    out = text
+    for pat, repl in replacements:
+        out = re.sub(pat, repl, out)
+    return out
 
 
 def render_first_message(template_text: str, lead: Lead) -> str:
     short_city = clean_city_name(lead.city)
     short_name = clean_company_name(lead.company_name, short_city)
     art = article_for_company(short_name)
+    is_solo = is_personal_professional_name(lead.company_name)
+
     text = (
         template_text.replace('{nome_empresa}', short_name)
         .replace('{cidade}', short_city)
         .replace('{nicho}', lead.niche)
     )
-    if art == 'o':
+    if art == 'o' and not is_solo:
         text = text.replace(f'Vi a {short_name}', f'Vi o {short_name}')
         text = text.replace(f'da {short_name}', f'do {short_name}')
-    if is_personal_professional_name(lead.company_name):
+    if is_solo:
         text = re.sub(r'\b(pessoal|equipe)\s+d[aeo]\s+', '', text, flags=re.IGNORECASE)
+        text = text.replace(f'Vi a {short_name}', f'Vi o perfil de {short_name}')
+        text = _adapt_to_singular(text)
     text = re.sub(
         r'agenda de Escritório de Advocacia',
         'agenda do escritório',
@@ -156,10 +215,15 @@ def render_first_message(template_text: str, lead: Lead) -> str:
 def choose_first_message(
     lead: Lead, templates: list[dict[str, str]], sent_today: int
 ) -> str:
-    """Pick a factually accurate opening message based on diagnostic, website, and rating."""
+    """Pick a factually accurate, non-repetitive opening based on diagnostic, website, and real rating."""
     short_city = clean_city_name(lead.city)
     short_name = clean_company_name(lead.company_name, short_city)
-    has_good_rating = lead.rating is not None and lead.rating >= 4.5
+    # Require >= 8 real reviews before praising rating (avoids praising 0–5 review profiles!)
+    has_good_rating = (
+        lead.rating is not None
+        and lead.rating >= 4.5
+        and (lead.reviews_count or 0) >= 8
+    )
     is_solo = is_personal_professional_name(lead.company_name)
     art = article_for_company(short_name)
     prep_de = 'de' if is_solo else ('do' if art == 'o' else 'da')
@@ -169,6 +233,7 @@ def choose_first_message(
         else f'Olá! Tudo bem? Vi {art} {short_name} aqui em {short_city}'
     )
 
+    # 1. Businesses with an existing website — NEVER claim "abri o site" (could be offline/DNS dead)
     if lead.diagnostic == 'possui_site':
         host = ''
         if lead.website_url:
@@ -178,16 +243,58 @@ def choose_first_message(
         variations = [
             (
                 f'Olá! Tudo bem? Vi o perfil {prep_de} {short_name} aqui em {short_city} no Google e '
-                f'dei uma olhada no site{site_ref}. Hoje vocês sentem que o site já traz clientes novos '
+                f'notei o link do site{site_ref}. Hoje vocês sentem que o site já traz clientes novos '
                 f'direto pro WhatsApp ou a maioria ainda chega por indicação e pelo Maps?'
             ),
             (
-                f'Olá! Estava pesquisando opções em {short_city}, vi o perfil {prep_de} {short_name} no Google '
-                f'e abri o site{site_ref}. Pergunta rápida sem compromisso: hoje o site já gera pedidos '
-                f'de orçamento no WhatsApp com frequência ou vocês dependem mais de indicação?'
+                f'Olá! Estava pesquisando opções em {short_city} e vi o perfil {prep_de} {short_name} '
+                f'no Google com o link{site_ref}. Pergunta rápida sem compromisso: hoje o site já gera '
+                f'contatos no WhatsApp com frequência ou vocês dependem mais de indicação?'
             ),
         ]
-        return variations[sent_today % len(variations)]
+        chosen_text = variations[sent_today % len(variations)]
+        return _adapt_to_singular(chosen_text) if is_solo else chosen_text
+
+    # 2. Businesses with Instagram / Linktree / Free site — rotate across 3 distinct variations (anti-spam!)
+    if lead.diagnostic == 'so_instagram':
+        ig_variations = (
+            [
+                (
+                    f'Olá, {short_name}! Tudo bem? Vi seu perfil no Google em {short_city} e notei '
+                    f'que ele direciona pro Instagram/link externo em vez de um site próprio. '
+                    f'Você sente que perde parte de quem pesquisa direto no Google ou já capta bem por lá?'
+                ),
+                (
+                    f'Oi, {short_name}! Estava olhando opções de {lead.niche} em {short_city} no Maps '
+                    f'e vi que o link do seu perfil leva para rede social. Hoje a maioria dos seus '
+                    f'clientes chega por indicação e Instagram mesmo?'
+                ),
+                (
+                    f'Olá, {short_name}! Encontrei seu perfil aqui em {short_city} no Google e vi '
+                    f'que ainda não há um site oficial vinculado (só link externo). Pergunta rápida '
+                    f'sem compromisso: hoje você busca atrair mais clientes vindos do Google ou a agenda já está cheia?'
+                ),
+            ]
+            if is_solo
+            else [
+                (
+                    f'Olá! Tudo bem? Vi o perfil {prep_de} {short_name} no Google em {short_city} '
+                    f'e notei que o link direciona pro Instagram/página externa. Vocês sentem que '
+                    f'perdem parte de quem busca direto no Google ou hoje já captam bem esse público?'
+                ),
+                (
+                    f'Oi, pessoal {prep_de} {short_name}! Estava olhando opções de {lead.niche} em '
+                    f'{short_city} no Maps e vi que o perfil leva para rede social em vez de site próprio. '
+                    f'Hoje a maioria dos clientes chega por indicação e Instagram mesmo?'
+                ),
+                (
+                    f'Olá! Encontrei {art} {short_name} aqui em {short_city} no Google e notei '
+                    f'que o perfil usa apenas link externo/rede social. Pergunta rápida sem compromisso: '
+                    f'hoje vocês têm interesse em captar mais pedidos vindos do Google ou a agenda já está no limite?'
+                ),
+            ]
+        )
+        return ig_variations[sent_today % len(ig_variations)]
 
     def _mentions_instagram(content: str) -> bool:
         low = content.lower()
@@ -201,12 +308,7 @@ def choose_first_message(
         low = content.lower()
         return any(tok in low for tok in ('avaliaç', 'nota excelente', 'ótima nota', 'ótimas'))
 
-    if lead.diagnostic == 'so_instagram':
-        matching = [t for t in templates if _mentions_instagram(t.get('content', ''))]
-        if matching:
-            chosen = matching[sent_today % len(matching)]
-            return render_first_message(chosen.get('content', ''), lead)
-
+    # 3. Businesses with NO website at all (sem_site)
     if lead.diagnostic == 'sem_site':
         matching = [
             t
@@ -218,26 +320,25 @@ def choose_first_message(
             chosen = matching[sent_today % len(matching)]
             return render_first_message(chosen.get('content', ''), lead)
 
-        if not has_good_rating:
-            fallbacks = [
-                (
-                    f'{greeting} no Google e notei que o perfil ainda está sem um site oficial '
-                    f'vinculado. Hoje a maioria dos clientes chega por indicação e redes sociais mesmo?'
-                    if not is_solo
-                    else f'{greeting} Encontrei seu perfil aqui em {short_city} no Google e notei que ainda '
-                    f'está sem site oficial vinculado. Hoje a maioria dos clientes chega por indicação mesmo?'
-                ),
-                (
-                    f'Olá! Vi {art} {short_name} no Google Maps aqui em {short_city} e notei que ainda '
-                    f'não têm um site próprio ligado ao perfil. Pergunta rápida sem compromisso: hoje vocês '
-                    f'têm interesse em atrair mais pedidos vindos do Google ou a agenda já está no limite?'
-                    if not is_solo
-                    else f'{greeting} Vi seu perfil no Google Maps aqui em {short_city} e notei que ainda '
-                    f'está sem site próprio vinculado. Pergunta rápida sem compromisso: hoje você tem interesse '
-                    f'em atrair mais contatos vindos do Google ou a agenda já está no limite?'
-                ),
-            ]
-            return fallbacks[sent_today % len(fallbacks)]
+        fallbacks = [
+            (
+                f'{greeting} no Google e notei que o perfil ainda está sem um site oficial '
+                f'vinculado. Hoje a maioria dos clientes chega por indicação e redes sociais mesmo?'
+                if not is_solo
+                else f'{greeting} Encontrei seu perfil aqui em {short_city} no Google e notei que ainda '
+                f'está sem site oficial vinculado. Hoje a maioria dos clientes chega por indicação mesmo?'
+            ),
+            (
+                f'Olá! Vi {art} {short_name} no Google Maps aqui em {short_city} e notei que ainda '
+                f'não têm um site próprio ligado ao perfil. Pergunta rápida sem compromisso: hoje vocês '
+                f'têm interesse em atrair mais pedidos vindos do Google ou a agenda já está no limite?'
+                if not is_solo
+                else f'{greeting} Vi seu perfil no Google Maps aqui em {short_city} e notei que ainda '
+                f'está sem site próprio vinculado. Pergunta rápida sem compromisso: hoje você tem interesse '
+                f'em atrair mais contatos vindos do Google ou a agenda já está no limite?'
+            ),
+        ]
+        return fallbacks[sent_today % len(fallbacks)]
 
     non_contradictory = [
         t

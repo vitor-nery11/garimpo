@@ -1,15 +1,19 @@
-import { useCallback, useEffect, useState } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { normalizeTerritoryText } from '../components/prospecting/TerritoryCoveragePanel';
 import { garimpoApi } from '../services/api';
 import type {
   BackendMode,
   DailyStats,
   DismissedProspect,
+  LastSearchSummary,
   Lead,
   ProspectingCandidate,
   ProspectingJobProgress,
   ProspectingSearchHistoryItem,
   ProspectingSearchOptions,
+  TerritoryCoverageItem,
+  TerritoryCoverageSummary,
   ToastNotification,
 } from '../types/garimpo';
 import { generateDynamicCandidates } from '../utils/demoProspecting';
@@ -41,12 +45,88 @@ export function useProspecting({
   );
   const [isSearching, setIsSearching] = useState(false);
   const [searchProgress, setSearchProgress] = useState<ProspectingJobProgress | null>(null);
+  const [lastSearchSummary, setLastSearchSummary] = useState<LastSearchSummary | null>(null);
   const [searchHistory, setSearchHistory] = useState<ProspectingSearchHistoryItem[]>(() =>
     loadFromStorage<ProspectingSearchHistoryItem[]>(STORAGE_KEYS.history, [])
   );
   const [blacklist, setBlacklist] = useState<DismissedProspect[]>(() =>
     loadFromStorage<DismissedProspect[]>(STORAGE_KEYS.blacklist, [])
   );
+
+  const coverageQuery = useQuery({
+    queryKey: ['territory-coverage'],
+    queryFn: () => garimpoApi.getTerritoryCoverage(),
+    enabled: backendMode === 'api',
+    staleTime: 10000,
+  });
+
+  const territoryCoverage: TerritoryCoverageSummary = useMemo(() => {
+    if (backendMode === 'api' && coverageQuery.data) {
+      return coverageQuery.data;
+    }
+    // Demo fallback derived from local leads
+    const map = new Map<string, TerritoryCoverageItem>();
+    let totalDispatched = 0;
+    for (const lead of leads) {
+      const cityNorm = normalizeTerritoryText(lead.city, true) || 'desconhecida';
+      const nicheNorm = normalizeTerritoryText(lead.niche) || 'geral';
+      const key = `${cityNorm}::${nicheNorm}`;
+      const existing = map.get(key) ?? {
+        key,
+        city: lead.city,
+        niche: lead.niche,
+        cityNorm,
+        nicheNorm,
+        totalLeads: 0,
+        naFila: 0,
+        abordado: 0,
+        emConversaIa: 0,
+        assumirConversa: 0,
+        propostaFechado: 0,
+        semInteresse: 0,
+        dispatchedTotal: 0,
+        repliedTotal: 0,
+        searchesCount: 0,
+        lastSearchedAt: null,
+        lastDispatchedAt: null,
+        exhausted: false,
+        status: 'em_andamento',
+        neighborhoods: [],
+      };
+      existing.totalLeads += 1;
+      if (lead.stage === 'na_fila') existing.naFila += 1;
+      if (lead.stage === 'abordado') existing.abordado += 1;
+      if (lead.stage === 'em_conversa_ia') existing.emConversaIa += 1;
+      if (lead.stage === 'assumir_conversa') existing.assumirConversa += 1;
+      if (lead.stage === 'proposta_fechado') existing.propostaFechado += 1;
+      if (lead.stage === 'sem_interesse') existing.semInteresse += 1;
+      if (lead.stage !== 'na_fila') {
+        existing.dispatchedTotal += 1;
+        totalDispatched += 1;
+      }
+      if (
+        lead.stage === 'em_conversa_ia' ||
+        lead.stage === 'assumir_conversa' ||
+        lead.stage === 'proposta_fechado'
+      ) {
+        existing.repliedTotal += 1;
+      }
+      if (lead.neighborhood && !existing.neighborhoods.includes(lead.neighborhood)) {
+        existing.neighborhoods.push(lead.neighborhood);
+      }
+      map.set(key, existing);
+    }
+    const territories = Array.from(map.values()).sort(
+      (a, b) => b.totalLeads - a.totalLeads
+    );
+    return {
+      totalTerritories: territories.length,
+      totalUniqueLeads: leads.length,
+      totalDispatched,
+      totalDismissed: blacklist.length,
+      territories,
+    };
+  }, [backendMode, blacklist.length, coverageQuery.data, leads]);
 
   // Persist search results, history, and blacklist in localStorage
   useEffect(() => {
@@ -208,7 +288,9 @@ export function useProspecting({
     ) => {
       const onlyHot = Boolean(options?.onlyHot);
       const auditWebsites = options?.auditWebsites ?? true;
+      const skipAlreadyContacted = options?.skipAlreadyContacted ?? true;
       setIsSearching(true);
+      setLastSearchSummary(null);
       setSearchProgress({
         jobId: 'init',
         status: 'running',
@@ -224,6 +306,7 @@ export function useProspecting({
             const job = await garimpoApi.createProspectingJob(city, niche, limit, {
               onlyHot,
               auditWebsites,
+              skipAlreadyContacted,
             });
             setSearchProgress(job);
 
@@ -247,18 +330,40 @@ export function useProspecting({
             }
 
             const results = finalJob.results ?? [];
+            const skippedAlreadyContacted = finalJob.skippedAlreadyContacted ?? 0;
+            const exhausted = Boolean(finalJob.exhausted);
             setSearchResults(results);
+            setLastSearchSummary({
+              city: city.trim(),
+              niche: niche.trim(),
+              newFound: results.length,
+              skippedAlreadyContacted,
+              exhausted,
+            });
             recordSearchHistory(city, niche, limit, onlyHot, results);
             void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+            void queryClient.invalidateQueries({ queryKey: ['territory-coverage'] });
 
             const hotCount = results.filter(
               (r) => !r.alreadyQueued && r.temperature === 'quente'
             ).length;
-            pushToast(
-              'Prospecção concluída',
-              `${results.length} empresas analisadas (${hotCount} leads quentes prontos para fechar).`,
-              'success'
-            );
+            if (results.length === 0 && skippedAlreadyContacted > 0) {
+              pushToast(
+                'Região/nicho já coberto nesta busca',
+                `${skippedAlreadyContacted} locais já prospectados foram pulados e nenhum inédito restou. Tente um bairro específico ou outra cidade.`,
+                'info'
+              );
+            } else {
+              const skippedText =
+                skippedAlreadyContacted > 0
+                  ? ` (${skippedAlreadyContacted} já abordados pulados automaticamente)`
+                  : '';
+              pushToast(
+                'Prospecção concluída',
+                `${results.length} empresas inéditas analisadas · ${hotCount} quentes${skippedText}.`,
+                'success'
+              );
+            }
           } catch (err) {
             pushToast(
               'Erro na prospecção',
@@ -324,6 +429,7 @@ export function useProspecting({
             await Promise.all([
               queryClient.invalidateQueries({ queryKey: ['leads'] }),
               queryClient.invalidateQueries({ queryKey: ['dashboard'] }),
+              queryClient.invalidateQueries({ queryKey: ['territory-coverage'] }),
             ]);
             pushToast(
               `${res.enqueued_count} leads enviados para a Fila`,
@@ -379,6 +485,8 @@ export function useProspecting({
     searchResults,
     isSearching,
     searchProgress,
+    lastSearchSummary,
+    territoryCoverage,
     searchHistory,
     clearSearchHistory,
     blacklist,

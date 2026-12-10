@@ -12,8 +12,8 @@ from app.api.deps import (
     get_prospecting_service,
     get_redis_service,
 )
-from app.db.session import get_db
-from app.models.lead import DismissedProspect, Lead
+from app.db.session import AsyncSessionLocal, get_db
+from app.models.lead import DismissedProspect, Lead, ProspectingRun
 from app.schemas.prospecting import (
     BatchQueueRequest,
     BatchQueueResponse,
@@ -22,6 +22,7 @@ from app.schemas.prospecting import (
     ProspectingCandidateOut,
     ProspectingJobOut,
     ProspectingSearchRequest,
+    TerritoryCoverageResponse,
 )
 from app.services.defaults import get_or_create_connection_settings
 from app.services.evolution_service import EvolutionService
@@ -29,7 +30,11 @@ from app.services.prospecting_service import (
     ProspectingService,
     audit_candidates_websites,
     brazil_phone_variants,
+    compute_territory_coverage,
     normalize_brazil_phone,
+    normalize_city_key,
+    normalize_company_key,
+    normalize_niche_key,
     score_and_rank_candidates,
 )
 from app.services.redis_service import RedisService
@@ -50,16 +55,18 @@ async def _execute_prospecting_pipeline(
     api_key: str,
     existing_phones: set[str],
     dismissed_phones: set[str],
+    existing_company_keys: set[str],
     prospecting_service: ProspectingService,
     evolution_service: EvolutionService,
     redis_service: RedisService,
     on_progress: ProgressCallback | None = None,
-) -> list[ProspectingCandidateOut]:
+) -> tuple[list[ProspectingCandidateOut], int, bool]:
     if on_progress:
+        mode_hint = ' (pulando locais já abordados)' if payload.skip_already_contacted else ''
         await on_progress(
             12,
             'search',
-            f'Extraindo empresas de "{payload.niche}" em {payload.city}...',
+            f'Extraindo empresas de "{payload.niche}" em {payload.city}{mode_hint}...',
         )
 
     candidates = await prospecting_service.search(
@@ -70,15 +77,19 @@ async def _execute_prospecting_pipeline(
         api_key=api_key,
         existing_phones=existing_phones,
         dismissed_phones=dismissed_phones,
+        existing_company_keys=existing_company_keys,
         only_hot=payload.only_hot,
+        skip_already_contacted=payload.skip_already_contacted,
     )
+    skipped_contacted = int(getattr(prospecting_service, 'last_skipped_contacted', 0) or 0)
+    exhausted = bool(getattr(prospecting_service, 'last_feed_exhausted', False))
 
     if candidates:
         if on_progress:
             await on_progress(
                 48,
                 'whatsapp',
-                f'Verificando WhatsApp ativo para {len(candidates)} empresas...',
+                f'Verificando WhatsApp ativo para {len(candidates)} empresas inéditas...',
             )
         wa_map = await evolution_service.check_whatsapp_numbers(
             [c.phone for c in candidates]
@@ -130,22 +141,71 @@ async def _execute_prospecting_pipeline(
 
         await redis_service.increment_daily_stat('extracted', len(candidates))
 
-    return candidates
+    if payload.skip_already_contacted and len(candidates) == 0 and skipped_contacted > 0:
+        exhausted = True
+
+    return candidates, skipped_contacted, exhausted
 
 
-async def _load_existing_and_dismissed_phones(
-    db: AsyncSession,
-) -> tuple[set[str], set[str]]:
-    existing_result = await db.execute(select(Lead.phone))
+async def _load_known_prospecting_sets(
+    db: AsyncSession, city: str
+) -> tuple[set[str], set[str], set[str]]:
+    target_city_norm = normalize_city_key(city)
+
+    existing_result = await db.execute(select(Lead.phone, Lead.company_name, Lead.city))
     existing_phones: set[str] = set()
-    for row in existing_result.all():
-        existing_phones.update(brazil_phone_variants(row[0]))
+    existing_company_keys: set[str] = set()
+    for phone, company_name, lead_city in existing_result.all():
+        existing_phones.update(brazil_phone_variants(phone))
+        if normalize_city_key(lead_city) == target_city_norm:
+            key = normalize_company_key(company_name)
+            if key:
+                existing_company_keys.add(key)
 
-    dismissed_result = await db.execute(select(DismissedProspect.phone))
+    dismissed_result = await db.execute(
+        select(DismissedProspect.phone, DismissedProspect.company_name)
+    )
     dismissed_phones: set[str] = set()
-    for row in dismissed_result.all():
-        dismissed_phones.update(brazil_phone_variants(row[0]))
-    return existing_phones, dismissed_phones
+    for phone, company_name in dismissed_result.all():
+        dismissed_phones.update(brazil_phone_variants(phone))
+        key = normalize_company_key(company_name)
+        if key:
+            existing_company_keys.add(key)
+
+    return existing_phones, dismissed_phones, existing_company_keys
+
+
+async def _record_prospecting_run(
+    db: AsyncSession,
+    *,
+    payload: ProspectingSearchRequest,
+    candidates: list[ProspectingCandidateOut],
+    skipped_contacted: int,
+    exhausted: bool,
+) -> None:
+    new_found = sum(1 for c in candidates if not c.already_queued)
+    run = ProspectingRun(
+        city=payload.city.strip(),
+        niche=payload.niche.strip(),
+        city_norm=normalize_city_key(payload.city) or 'desconhecida',
+        niche_norm=normalize_niche_key(payload.niche) or 'geral',
+        requested_limit=payload.limit,
+        only_hot=payload.only_hot,
+        total_found=len(candidates),
+        new_found=new_found,
+        skipped_contacted=skipped_contacted,
+        exhausted=exhausted,
+    )
+    db.add(run)
+    await db.commit()
+
+
+@router.get('/coverage', response_model=TerritoryCoverageResponse)
+async def get_territory_coverage(
+    db: AsyncSession = Depends(get_db),
+) -> TerritoryCoverageResponse:
+    """Return full territory control map of cities & niches already prospected and dispatched."""
+    return await compute_territory_coverage(db)
 
 
 @router.post('/search', response_model=list[ProspectingCandidateOut])
@@ -157,17 +217,28 @@ async def search_prospects(
     evolution_service: EvolutionService = Depends(get_evolution_service),
 ) -> list[ProspectingCandidateOut]:
     conn = await get_or_create_connection_settings(db)
-    existing_phones, dismissed_phones = await _load_existing_and_dismissed_phones(db)
-    return await _execute_prospecting_pipeline(
+    existing_phones, dismissed_phones, existing_company_keys = (
+        await _load_known_prospecting_sets(db, payload.city)
+    )
+    candidates, skipped_contacted, exhausted = await _execute_prospecting_pipeline(
         payload=payload,
         provider=conn.search_provider,
         api_key=conn.search_api_key,
         existing_phones=existing_phones,
         dismissed_phones=dismissed_phones,
+        existing_company_keys=existing_company_keys,
         prospecting_service=prospecting_service,
         evolution_service=evolution_service,
         redis_service=redis_service,
     )
+    await _record_prospecting_run(
+        db,
+        payload=payload,
+        candidates=candidates,
+        skipped_contacted=skipped_contacted,
+        exhausted=exhausted,
+    )
+    return candidates
 
 
 @router.post(
@@ -184,7 +255,9 @@ async def create_prospecting_job(
 ) -> ProspectingJobOut:
     """Start an asynchronous prospecting job with real-time progress tracked in Redis."""
     conn = await get_or_create_connection_settings(db)
-    existing_phones, dismissed_phones = await _load_existing_and_dismissed_phones(db)
+    existing_phones, dismissed_phones, existing_company_keys = (
+        await _load_known_prospecting_sets(db, payload.city)
+    )
 
     job_id = str(uuid.uuid4())
     initial = ProspectingJobOut(
@@ -215,30 +288,63 @@ async def create_prospecting_job(
             )
 
         try:
-            candidates = await _execute_prospecting_pipeline(
+            candidates, skipped_contacted, exhausted = await _execute_prospecting_pipeline(
                 payload=payload,
                 provider=provider,
                 api_key=api_key,
                 existing_phones=existing_phones,
                 dismissed_phones=dismissed_phones,
+                existing_company_keys=existing_company_keys,
                 prospecting_service=prospecting_service,
                 evolution_service=evolution_service,
                 redis_service=redis_service,
                 on_progress=_update,
             )
+
+            try:
+                async with AsyncSessionLocal() as bg_db:
+                    await _record_prospecting_run(
+                        bg_db,
+                        payload=payload,
+                        candidates=candidates,
+                        skipped_contacted=skipped_contacted,
+                        exhausted=exhausted,
+                    )
+            except Exception:
+                # Best-effort persistence in background task (e.g. in-memory sqlite test DB)
+                pass
+
+            skip_note = (
+                f' ({skipped_contacted} já prospectados/descartados pulados)'
+                if skipped_contacted > 0
+                else ''
+            )
+            summary_msg = (
+                f'Região esgotada nesta busca — todas as empresas encontradas já foram prospectadas{skip_note}.'
+                if len(candidates) == 0 and skipped_contacted > 0
+                else f'{len(candidates)} oportunidades inéditas encontradas{skip_note}.'
+            )
+
             done = ProspectingJobOut(
                 job_id=job_id,
                 status='completed',
                 progress=100,
                 step='done',
-                message=f'{len(candidates)} oportunidades encontradas.',
+                message=summary_msg,
                 total_found=len(candidates),
+                skipped_already_contacted=skipped_contacted,
+                exhausted=exhausted,
                 results=candidates,
             )
             await redis_service.set_prospecting_job(job_id, done.model_dump())
             await redis_service.publish_event(
                 'prospecting_completed',
-                {'job_id': job_id, 'total_found': len(candidates)},
+                {
+                    'job_id': job_id,
+                    'total_found': len(candidates),
+                    'skipped_already_contacted': skipped_contacted,
+                    'exhausted': exhausted,
+                },
             )
         except Exception as exc:
             logger.exception(

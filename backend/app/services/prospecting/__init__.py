@@ -24,6 +24,12 @@ from app.services.prospecting.site_audit import (
     classify_website,
     is_free_site_url,
 )
+from app.services.prospecting.territory import (
+    compute_territory_coverage,
+    normalize_city_key,
+    normalize_company_key,
+    normalize_niche_key,
+)
 
 __all__ = [
     'SOCIAL_OR_BIO_DOMAINS',
@@ -44,4 +50,8 @@ __all__ = [
     'score_and_rank_candidates',
     '_extract_neighborhood_from_address',
     'ProspectingService',
+    'normalize_city_key',
+    'normalize_niche_key',
+    'normalize_company_key',
+    'compute_territory_coverage',
 ]
