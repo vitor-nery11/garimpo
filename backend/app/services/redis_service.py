@@ -11,6 +11,7 @@ import redis.asyncio as redis
 from app.core.config import get_settings
 
 DISPATCH_QUEUE_KEY = 'garimpo:dispatch_queue'
+FOLLOWUP_QUEUE_KEY = 'garimpo:followup_queue'
 WORKER_RUNNING_KEY = 'garimpo:worker:running'
 NEXT_DISPATCH_AT_KEY = 'garimpo:worker:next_dispatch_at'
 DEBOUNCE_PENDING_SET = 'garimpo:debounce:pending_leads'
@@ -104,6 +105,24 @@ class RedisService:
     async def queued_lead_ids(self) -> set[str]:
         items = await self.client.lrange(DISPATCH_QUEUE_KEY, 0, -1)
         return set(items or [])
+
+    # ------------------------------------------------------------------
+    # 1b. Fila de Follow-up / Reenvio (FIFO via LPUSH / RPOP)
+    # ------------------------------------------------------------------
+    async def enqueue_followup(self, lead_id: str) -> None:
+        existing = await self.followup_queue_ids()
+        if lead_id not in existing:
+            await self.client.lpush(FOLLOWUP_QUEUE_KEY, lead_id)
+
+    async def dequeue_followup(self) -> str | None:
+        return await self.client.rpop(FOLLOWUP_QUEUE_KEY)
+
+    async def followup_queue_ids(self) -> set[str]:
+        items = await self.client.lrange(FOLLOWUP_QUEUE_KEY, 0, -1)
+        return set(items or [])
+
+    async def followup_queue_size(self) -> int:
+        return int(await self.client.llen(FOLLOWUP_QUEUE_KEY))
 
     # ------------------------------------------------------------------
     # Worker state & countdown

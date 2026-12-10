@@ -1,6 +1,15 @@
 from fastapi import APIRouter, Depends
 
-from app.api.routes import auth, dashboard, events, leads, prospecting, settings, webhooks
+from app.api.routes import (
+    auth,
+    dashboard,
+    events,
+    followups,
+    leads,
+    prospecting,
+    settings,
+    webhooks,
+)
 from app.core.security import require_auth
 
 api_router = APIRouter()
@@ -11,5 +20,6 @@ protected = [Depends(require_auth)]
 api_router.include_router(dashboard.router, dependencies=protected)
 api_router.include_router(prospecting.router, dependencies=protected)
 api_router.include_router(leads.router, dependencies=protected)
+api_router.include_router(followups.router, dependencies=protected)
 api_router.include_router(settings.router, dependencies=protected)
 api_router.include_router(events.router, dependencies=protected)

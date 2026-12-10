@@ -42,6 +42,10 @@ class Lead(Base):
     handoff_summary: Mapped[str | None] = mapped_column(Text, nullable=True)
     dispatch_error: Mapped[str | None] = mapped_column(String(255), nullable=True)
     dispatch_attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    followup_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    last_followup_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     rating: Mapped[float | None] = mapped_column(Float, nullable=True)
     reviews_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
     last_message_at: Mapped[datetime | None] = mapped_column(
@@ -92,6 +96,14 @@ class BrainSettings(Base):
     max_daily_messages: Mapped[int] = mapped_column(Integer, nullable=False, default=60)
     min_interval_sec: Mapped[int] = mapped_column(Integer, nullable=False, default=60)
     max_interval_sec: Mapped[int] = mapped_column(Integer, nullable=False, default=240)
+    followup_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    followup_next_day: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    followup_delay_hours: Mapped[int] = mapped_column(Integer, nullable=False, default=24)
+    max_followups: Mapped[int] = mapped_column(Integer, nullable=False, default=2)
+    followup_auto_no_interest: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    followup_templates: Mapped[list[dict[str, str]]] = mapped_column(
+        JSON, nullable=False, default=list
+    )
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow
     )

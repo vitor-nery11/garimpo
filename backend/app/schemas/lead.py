@@ -41,6 +41,8 @@ class LeadOut(BaseModel):
     handoff_summary: str | None = None
     dispatch_error: str | None = None
     dispatch_attempts: int = 0
+    followup_count: int = 0
+    last_followup_at: datetime | None = None
     rating: float | None = None
     reviews_count: int | None = None
     last_message_at: datetime | None = None

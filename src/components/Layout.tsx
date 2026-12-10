@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import {
   BrainCircuit,
   Kanban,
@@ -11,10 +12,12 @@ import {
   Play,
   Plug,
   RefreshCw,
+  RotateCcw,
   Search,
   X,
 } from 'lucide-react';
 import { useGarimpo } from '../context/GarimpoContext';
+import { garimpoApi } from '../services/api';
 import type { AppTab } from '../types/garimpo';
 
 interface NavItem {
@@ -28,6 +31,7 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'dashboard', label: 'Visão Geral', section: 'workspace', icon: LayoutDashboard },
   { id: 'prospeccao', label: 'Prospecção', section: 'workspace', icon: Search },
   { id: 'kanban', label: 'Funil de Vendas', section: 'workspace', icon: Kanban },
+  { id: 'followup', label: 'Follow-up', section: 'workspace', icon: RotateCcw },
   { id: 'chat', label: 'Conversas', section: 'workspace', icon: MessageSquareText },
   { id: 'cerebro', label: 'Cérebro da IA', section: 'config', icon: BrainCircuit },
   { id: 'conexoes', label: 'Conexões & Alertas', section: 'config', icon: Plug },
@@ -61,6 +65,14 @@ export function Layout({ children }: { children: ReactNode }) {
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
+  const followupBadgeQuery = useQuery({
+    queryKey: ['followups'],
+    queryFn: () => garimpoApi.getFollowupsOverview(),
+    enabled: backendMode === 'api' && authState.authenticated,
+    staleTime: 15000,
+  });
+  const followupReadyCount = followupBadgeQuery.data?.readyCount ?? 0;
+
   const workerStatusText = !connectionConfig.whatsappConnected
     ? 'WhatsApp desconectado'
     : !workerRunning
@@ -84,6 +96,7 @@ export function Layout({ children }: { children: ReactNode }) {
         const isActive = activeTab === item.id;
         const showHotBadge =
           (item.id === 'chat' || item.id === 'kanban') && hotLeads.length > 0;
+        const showFollowupBadge = item.id === 'followup' && followupReadyCount > 0;
 
         return (
           <button
@@ -109,6 +122,11 @@ export function Layout({ children }: { children: ReactNode }) {
             {showHotBadge && (
               <span className="px-1.5 py-0.5 rounded text-[11px] font-medium bg-[#3D281D] text-[#F2A36B] leading-none">
                 {hotLeads.length}
+              </span>
+            )}
+            {showFollowupBadge && (
+              <span className="px-1.5 py-0.5 rounded text-[11px] font-medium bg-[#1F3329] text-[#7CC49A] leading-none">
+                {followupReadyCount}
               </span>
             )}
           </button>

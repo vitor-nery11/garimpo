@@ -27,6 +27,8 @@ ORG_KEYWORDS = (
     'consultoria',
     'contabilidade',
     'barbearia',
+    'barba',
+    'barber',
     'odonto',
     'assessoria',
     'juridica',
@@ -73,10 +75,16 @@ def article_for_company(name: str) -> str:
 
 
 def clean_city_name(city: str) -> str:
-    """Strip trailing Brazilian state codes like ', BA' or ' - SP' for natural WhatsApp phrasing."""
+    """Strip trailing Brazilian state codes like ', BA' or ' - SP' and fix all-lowercase cities."""
     cleaned = (city or '').strip()
-    cleaned = re.sub(r'\s*[,\-/]\s*[A-Za-z]{2}$', '', cleaned)
-    return cleaned.strip() or (city or '').strip()
+    cleaned = re.sub(r'\s*[,\-/]\s*[A-Za-z]{2}$', '', cleaned).strip() or (city or '').strip()
+    if cleaned and cleaned == cleaned.lower():
+        small = {'da', 'de', 'do', 'das', 'dos', 'e'}
+        cleaned = ' '.join(
+            w if (i > 0 and w in small) else w.capitalize()
+            for i, w in enumerate(cleaned.split())
+        )
+    return cleaned
 
 
 def _normalize_caps(name: str) -> str:

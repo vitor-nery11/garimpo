@@ -1745,6 +1745,157 @@ async def test_latest_batch_fixes_ura_solo_grammar_ig_variations_and_rating_guar
     assert decision.provider_used == 'ivr_router'
 
 
+@pytest.mark.asyncio
+async def test_followup_next_day_cadence_bot_silence_worker_and_dismiss(test_env):
+    from datetime import datetime, timedelta, timezone
+    from app.models.lead import Lead, Message
+    from app.worker.main import process_one_followup
+
+    app = test_env['app']
+    session_factory = test_env['session_factory']
+    redis_service = test_env['redis_service']
+    evolution_mock = test_env['evolution_mock']
+    transport = ASGITransport(app=app)
+
+    now = datetime.now(timezone.utc)
+    yesterday = now - timedelta(hours=18)
+    # Guarantee yesterday is on the previous calendar day in America/Sao_Paulo
+    if yesterday.astimezone(timezone(timedelta(hours=-3))).date() == now.astimezone(
+        timezone(timedelta(hours=-3))
+    ).date():
+        yesterday = now - timedelta(hours=25)
+
+    async with session_factory() as db:
+        lead_no_reply = Lead(
+            company_name='Escritório Sem Resposta Ontem',
+            niche='Advocacia',
+            city='Ilhéus, BA',
+            phone='5573992001001',
+            diagnostic='sem_site',
+            stage='abordado',
+            ai_active=True,
+            last_message_at=yesterday,
+        )
+        lead_bot_only = Lead(
+            company_name='Escritório Só Bot Ontem',
+            niche='Advocacia',
+            city='Ilhéus, BA',
+            phone='5573992001002',
+            diagnostic='sem_site',
+            stage='em_conversa_ia',
+            ai_active=True,
+            last_message_at=yesterday + timedelta(seconds=3),
+        )
+        lead_today = Lead(
+            company_name='Escritório Abordado Hoje',
+            niche='Advocacia',
+            city='Ilhéus, BA',
+            phone='5573992001003',
+            diagnostic='sem_site',
+            stage='abordado',
+            ai_active=True,
+            last_message_at=now,
+        )
+        db.add_all([lead_no_reply, lead_bot_only, lead_today])
+        await db.flush()
+        db.add_all(
+            [
+                Message(
+                    lead_id=lead_no_reply.id,
+                    sender='ai',
+                    text='Olá! Vi o escritório no Google.',
+                    created_at=yesterday,
+                ),
+                Message(
+                    lead_id=lead_bot_only.id,
+                    sender='ai',
+                    text='Olá! Vi o escritório no Google.',
+                    created_at=yesterday,
+                ),
+                Message(
+                    lead_id=lead_bot_only.id,
+                    sender='lead',
+                    text='Agradecemos o seu contato. Em breve, nossa equipe irá atendê-lo(a).',
+                    created_at=yesterday + timedelta(seconds=3),
+                ),
+                Message(
+                    lead_id=lead_today.id,
+                    sender='ai',
+                    text='Olá! Abordagem de hoje.',
+                    created_at=now,
+                ),
+            ]
+        )
+        await db.commit()
+        id_no_reply = lead_no_reply.id
+        id_bot_only = lead_bot_only.id
+        id_today = lead_today.id
+
+    async with AsyncClient(transport=transport, base_url='http://test') as client:
+        # 1. Overview detects next-day ready leads (both pure silent and bot-only) while keeping today's waiting
+        r_ov = await client.get('/api/v1/followups')
+        assert r_ov.status_code == 200
+        ov = r_ov.json()
+        assert ov['ready_count'] == 2
+        assert ov['waiting_count'] == 1
+        by_id = {c['lead_id']: c for c in ov['candidates']}
+        assert by_id[id_no_reply]['status'] == 'ready'
+        assert by_id[id_no_reply]['silence_reason'] == 'sem_resposta'
+        assert by_id[id_bot_only]['status'] == 'ready'
+        assert by_id[id_bot_only]['silence_reason'] == 'so_bot'
+        assert by_id[id_today]['status'] == 'waiting'
+
+        # 2. Enable automatic follow-up + open business hours 24h for deterministic test
+        r_brain = await client.get('/api/v1/settings/brain')
+        bp = r_brain.json()
+        bp['allowed_start_time'] = '00:00'
+        bp['allowed_end_time'] = '23:59'
+        await client.put('/api/v1/settings/brain', json=bp)
+
+        r_set = await client.put(
+            '/api/v1/followups/settings',
+            json={
+                'followup_enabled': True,
+                'followup_next_day': True,
+                'followup_delay_hours': 24,
+                'max_followups': 2,
+                'followup_auto_no_interest': False,
+                'followup_templates': ov['settings']['followup_templates'],
+            },
+        )
+        assert r_set.status_code == 200
+        assert r_set.json()['followup_enabled'] is True
+
+        # 3. Worker sends 1 automatic next-day follow-up
+        delay = await process_one_followup(
+            session_factory=session_factory,
+            redis_service=redis_service,
+            evolution_service=evolution_mock,
+            now=now,
+        )
+        assert delay > 0
+        r_l1 = await client.get(f'/api/v1/leads/{id_no_reply}')
+        assert r_l1.json()['followup_count'] == 1
+        assert len(r_l1.json()['messages']) == 2
+
+        # 4. Manual send-now for bot-only lead
+        r_now = await client.post(f'/api/v1/followups/{id_bot_only}/send-now')
+        assert r_now.status_code == 200
+        assert r_now.json()['followup_count'] == 1
+
+        # 5. Dismiss lead -> moves to sem_interesse, disables AI, leaves follow-up pipeline
+        r_dis = await client.post(f'/api/v1/followups/{id_no_reply}/dismiss')
+        assert r_dis.status_code == 200
+        r_l1_after = await client.get(f'/api/v1/leads/{id_no_reply}')
+        assert r_l1_after.json()['stage'] == 'sem_interesse'
+        assert r_l1_after.json()['ai_active'] is False
+
+        r_ov_after = await client.get('/api/v1/followups')
+        ids_after = {c['lead_id'] for c in r_ov_after.json()['candidates']}
+        assert id_no_reply not in ids_after
+
+
+
 
 
 

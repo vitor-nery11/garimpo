@@ -5,6 +5,10 @@ import type {
   ChatMessage,
   ConnectionConfig,
   DismissedProspect,
+  FollowupCandidate,
+  FollowupOverview,
+  FollowupSettings,
+  FollowupStatus,
   FunnelStage,
   IntegrationErrors,
   Lead,
@@ -13,6 +17,7 @@ import type {
   ProspectingCandidate,
   ProspectingJobProgress,
   ProspectingSearchOptions,
+  SilenceReason,
   SiteDiagnostic,
   TerritoryCoverageItem,
   TerritoryCoverageSummary,
@@ -131,6 +136,8 @@ interface ApiLead {
   handoff_summary?: string | null;
   dispatch_error?: string | null;
   dispatch_attempts?: number;
+  followup_count?: number;
+  last_followup_at?: string | null;
   rating?: number | null;
   reviews_count?: number | null;
   last_message_at?: string | null;
@@ -303,6 +310,86 @@ export function mapApiTerritoryCoverage(
   };
 }
 
+interface ApiFollowupSettings {
+  followup_enabled: boolean;
+  followup_next_day: boolean;
+  followup_delay_hours: number;
+  max_followups: number;
+  followup_auto_no_interest: boolean;
+  followup_templates: Array<{ id: string; label: string; content: string }>;
+}
+
+interface ApiFollowupCandidate {
+  lead_id: string;
+  company_name: string;
+  niche: string;
+  city: string;
+  phone: string;
+  diagnostic: SiteDiagnostic;
+  stage: FunnelStage;
+  silence_reason: SilenceReason;
+  status: FollowupStatus;
+  followup_count: number;
+  max_followups: number;
+  next_step: number;
+  hours_since_last_outbound: number;
+  last_outbound_at: string;
+  last_followup_at: string | null;
+  last_message_text: string;
+  preview_message: string;
+}
+
+interface ApiFollowupOverview {
+  settings: ApiFollowupSettings;
+  ready_count: number;
+  waiting_count: number;
+  queued_count: number;
+  completed_count: number;
+  candidates: ApiFollowupCandidate[];
+}
+
+export function mapApiFollowupSettings(dto: ApiFollowupSettings): FollowupSettings {
+  return {
+    followupEnabled: dto.followup_enabled,
+    followupNextDay: dto.followup_next_day,
+    followupDelayHours: dto.followup_delay_hours,
+    maxFollowups: dto.max_followups,
+    followupAutoNoInterest: dto.followup_auto_no_interest,
+    followupTemplates: dto.followup_templates ?? [],
+  };
+}
+
+export function mapApiFollowupOverview(dto: ApiFollowupOverview): FollowupOverview {
+  return {
+    settings: mapApiFollowupSettings(dto.settings),
+    readyCount: dto.ready_count,
+    waitingCount: dto.waiting_count,
+    queuedCount: dto.queued_count,
+    completedCount: dto.completed_count,
+    candidates: (dto.candidates ?? []).map(
+      (c): FollowupCandidate => ({
+        leadId: c.lead_id,
+        companyName: c.company_name,
+        niche: c.niche,
+        city: c.city,
+        phone: c.phone,
+        diagnostic: c.diagnostic,
+        stage: c.stage,
+        silenceReason: c.silence_reason,
+        status: c.status,
+        followupCount: c.followup_count,
+        maxFollowups: c.max_followups,
+        nextStep: c.next_step,
+        hoursSinceLastOutbound: c.hours_since_last_outbound,
+        lastOutboundAt: c.last_outbound_at,
+        lastFollowupAt: c.last_followup_at,
+        lastMessageText: c.last_message_text,
+        previewMessage: c.preview_message,
+      })
+    ),
+  };
+}
+
 export function mapApiIntegrationErrors(
   dto?: ApiDashboardResponse['errors']
 ): IntegrationErrors {
@@ -357,6 +444,8 @@ export function mapApiLead(dto: ApiLead): Lead {
     handoffSummary: dto.handoff_summary ?? undefined,
     dispatchError: dto.dispatch_error ?? undefined,
     dispatchAttempts: dto.dispatch_attempts ?? 0,
+    followupCount: dto.followup_count ?? 0,
+    lastFollowupAt: dto.last_followup_at ?? undefined,
     rating: dto.rating ?? undefined,
     reviewsCount: dto.reviews_count ?? undefined,
     messages: (dto.messages ?? []).map(mapApiMessage),
@@ -761,4 +850,47 @@ export const garimpoApi = {
       { method: 'POST' },
       20000
     ),
+
+  getFollowupsOverview: async (): Promise<FollowupOverview> => {
+    const res = await request<ApiFollowupOverview>('/followups');
+    return mapApiFollowupOverview(res);
+  },
+
+  updateFollowupSettings: async (settings: FollowupSettings): Promise<FollowupSettings> => {
+    const res = await request<ApiFollowupSettings>('/followups/settings', {
+      method: 'PUT',
+      body: JSON.stringify({
+        followup_enabled: settings.followupEnabled,
+        followup_next_day: settings.followupNextDay,
+        followup_delay_hours: settings.followupDelayHours,
+        max_followups: settings.maxFollowups,
+        followup_auto_no_interest: settings.followupAutoNoInterest,
+        followup_templates: settings.followupTemplates,
+      }),
+    });
+    return mapApiFollowupSettings(res);
+  },
+
+  enqueueFollowupsBatch: (leadIds: string[]) =>
+    request<{ enqueued_count: number; skipped_count: number; lead_ids: string[] }>(
+      '/followups/queue',
+      {
+        method: 'POST',
+        body: JSON.stringify({ lead_ids: leadIds }),
+      }
+    ),
+
+  sendFollowupNow: (leadId: string, customText?: string) =>
+    request<{ sent: boolean; lead_id: string; followup_count: number; message_text: string }>(
+      `/followups/${leadId}/send-now`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ custom_text: customText ?? null }),
+      }
+    ),
+
+  dismissFollowupLead: (leadId: string) =>
+    request<{ dismissed: boolean }>(`/followups/${leadId}/dismiss`, {
+      method: 'POST',
+    }),
 };

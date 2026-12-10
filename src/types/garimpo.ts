@@ -38,6 +38,8 @@ export interface Lead {
   handoffSummary?: string;
   dispatchError?: string;
   dispatchAttempts?: number;
+  followupCount?: number;
+  lastFollowupAt?: string;
   messages: ChatMessage[];
   rating?: number;
   reviewsCount?: number;
@@ -200,9 +202,51 @@ export type AppTab =
   | 'dashboard'
   | 'prospeccao'
   | 'kanban'
+  | 'followup'
   | 'chat'
   | 'cerebro'
   | 'conexoes';
+
+export type SilenceReason = 'sem_resposta' | 'so_bot' | 'sumiu_conversa';
+export type FollowupStatus = 'ready' | 'waiting' | 'queued' | 'completed';
+
+export interface FollowupSettings {
+  followupEnabled: boolean;
+  followupNextDay: boolean;
+  followupDelayHours: number;
+  maxFollowups: number;
+  followupAutoNoInterest: boolean;
+  followupTemplates: MessageTemplate[];
+}
+
+export interface FollowupCandidate {
+  leadId: string;
+  companyName: string;
+  niche: string;
+  city: string;
+  phone: string;
+  diagnostic: SiteDiagnostic;
+  stage: FunnelStage;
+  silenceReason: SilenceReason;
+  status: FollowupStatus;
+  followupCount: number;
+  maxFollowups: number;
+  nextStep: number;
+  hoursSinceLastOutbound: number;
+  lastOutboundAt: string;
+  lastFollowupAt: string | null;
+  lastMessageText: string;
+  previewMessage: string;
+}
+
+export interface FollowupOverview {
+  settings: FollowupSettings;
+  readyCount: number;
+  waitingCount: number;
+  queuedCount: number;
+  completedCount: number;
+  candidates: FollowupCandidate[];
+}
 
 export interface ToastNotification {
   id: string;

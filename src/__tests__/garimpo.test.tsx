@@ -8,7 +8,11 @@ import {
   normalizeTerritoryText,
   TerritoryCoveragePanel,
 } from '../components/prospecting/TerritoryCoveragePanel';
-import { mapApiIntegrationErrors, mapApiLead } from '../services/api';
+import {
+  mapApiFollowupOverview,
+  mapApiIntegrationErrors,
+  mapApiLead,
+} from '../services/api';
 import { pathToTab, TAB_TO_PATH } from '../utils/storage';
 
 describe('Garimpo frontend core', () => {
@@ -16,6 +20,7 @@ describe('Garimpo frontend core', () => {
     expect(pathToTab('/')).toBe('dashboard');
     expect(pathToTab('/prospeccao')).toBe('prospeccao');
     expect(pathToTab('/kanban')).toBe('kanban');
+    expect(pathToTab('/followup')).toBe('followup');
     expect(pathToTab('/chat')).toBe('chat');
     expect(pathToTab('/chat/lead-123')).toBe('chat');
     expect(pathToTab('/cerebro')).toBe('cerebro');
@@ -155,5 +160,26 @@ describe('Garimpo frontend core', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /Buscar inéditos/i }));
     expect(onSearchNew).toHaveBeenCalledTimes(1);
+  });
+
+  it('maps follow-up overview DTOs cleanly', () => {
+    const mapped = mapApiFollowupOverview({
+      settings: {
+        followup_enabled: true,
+        followup_next_day: true,
+        followup_delay_hours: 24,
+        max_followups: 2,
+        followup_auto_no_interest: false,
+        followup_templates: [],
+      },
+      ready_count: 3,
+      waiting_count: 1,
+      queued_count: 0,
+      completed_count: 2,
+      candidates: [],
+    });
+    expect(mapped.settings.followupEnabled).toBe(true);
+    expect(mapped.settings.followupNextDay).toBe(true);
+    expect(mapped.readyCount).toBe(3);
   });
 });

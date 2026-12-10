@@ -14,6 +14,7 @@ export const TAB_TO_PATH: Record<AppTab, string> = {
   dashboard: '/',
   prospeccao: '/prospeccao',
   kanban: '/kanban',
+  followup: '/followup',
   chat: '/chat',
   cerebro: '/cerebro',
   conexoes: '/conexoes',
@@ -22,6 +23,7 @@ export const TAB_TO_PATH: Record<AppTab, string> = {
 export function pathToTab(pathname: string): AppTab {
   if (pathname.startsWith('/prospeccao')) return 'prospeccao';
   if (pathname.startsWith('/kanban')) return 'kanban';
+  if (pathname.startsWith('/followup')) return 'followup';
   if (pathname.startsWith('/chat')) return 'chat';
   if (pathname.startsWith('/cerebro')) return 'cerebro';
   if (pathname.startsWith('/conexoes')) return 'conexoes';

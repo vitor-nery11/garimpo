@@ -6,6 +6,7 @@ import { BrainPage } from './pages/BrainPage';
 import { ChatPage } from './pages/ChatPage';
 import { ConnectionsPage } from './pages/ConnectionsPage';
 import { DashboardPage } from './pages/DashboardPage';
+import { FollowupPage } from './pages/FollowupPage';
 import { KanbanPage } from './pages/KanbanPage';
 import { ProspectingPage } from './pages/ProspectingPage';
 
@@ -22,6 +23,7 @@ function AppShell() {
         <Route path="/" element={<DashboardPage />} />
         <Route path="/prospeccao" element={<ProspectingPage />} />
         <Route path="/kanban" element={<KanbanPage />} />
+        <Route path="/followup" element={<FollowupPage />} />
         <Route path="/chat" element={<ChatPage />} />
         <Route path="/chat/:leadId" element={<ChatPage />} />
         <Route path="/cerebro" element={<BrainPage />} />

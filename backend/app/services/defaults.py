@@ -38,6 +38,27 @@ DEFAULT_TEMPLATES = [
 ]
 
 
+DEFAULT_FOLLOWUP_TEMPLATES = [
+    {
+        'id': 'fu-1',
+        'label': 'Lembrete 1 — Subir mensagem (leve, dia seguinte)',
+        'content': (
+            'Oi! Passando só pra subir minha mensagem acima — sei que a rotina na {nome_empresa} '
+            'é corrida. Faz sentido trocarmos uma ideia rápida ou prefere deixar pra depois?'
+        ),
+    },
+    {
+        'id': 'fu-2',
+        'label': 'Lembrete 2 — Encerramento elegante (Break-up)',
+        'content': (
+            'Olá! Só passando pra encerrar o ciclo por aqui e não tomar mais o tempo de vocês. '
+            'Se em algum momento fizer sentido ver aquela prévia pro perfil no Google sem compromisso, '
+            'é só dar um toque. Ótima semana!'
+        ),
+    },
+]
+
+
 async def get_or_create_brain_settings(db: AsyncSession) -> BrainSettings:
     result = await db.execute(select(BrainSettings).where(BrainSettings.id == 1))
     brain = result.scalar_one_or_none()
@@ -88,8 +109,18 @@ async def get_or_create_brain_settings(db: AsyncSession) -> BrainSettings:
             max_daily_messages=60,
             min_interval_sec=60,
             max_interval_sec=240,
+            followup_enabled=False,
+            followup_next_day=True,
+            followup_delay_hours=24,
+            max_followups=2,
+            followup_auto_no_interest=False,
+            followup_templates=DEFAULT_FOLLOWUP_TEMPLATES,
         )
         db.add(brain)
+        await db.commit()
+        await db.refresh(brain)
+    elif not brain.followup_templates:
+        brain.followup_templates = DEFAULT_FOLLOWUP_TEMPLATES
         await db.commit()
         await db.refresh(brain)
     return brain

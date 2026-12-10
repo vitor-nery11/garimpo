@@ -20,6 +20,11 @@ from app.services.defaults import (
     is_within_business_hours,
 )
 from app.services.evolution_service import EvolutionService
+from app.services.followup_service import (
+    classify_lead_silence,
+    is_followup_due,
+    send_followup_to_lead,
+)
 from app.services.redis_service import RedisService
 from app.worker.reconciler import reconcile_queued_leads
 from app.worker.templates import (
@@ -48,6 +53,7 @@ __all__ = [
     'render_first_message',
     'reconcile_queued_leads',
     'process_one_dispatch',
+    'process_one_followup',
     'process_ready_debounces',
     'dispatch_loop',
     'debounce_loop',
@@ -396,6 +402,132 @@ async def process_ready_debounces(
     return processed
 
 
+async def process_one_followup(
+    *,
+    session_factory: async_sessionmaker[AsyncSession],
+    redis_service: RedisService,
+    evolution_service: EvolutionService,
+    tz_name: str = 'America/Sao_Paulo',
+    now: datetime | None = None,
+) -> int:
+    """Process at most 1 follow-up (queued manually or automatic next-day track). Returns anti-ban delay or 0 if idle."""
+    if not await redis_service.is_worker_running():
+        return 0
+
+    now_utc = now or datetime.now(timezone.utc)
+    async with session_factory() as db:
+        brain = await get_or_create_brain_settings(db)
+        if not is_within_business_hours(
+            brain.allowed_start_time, brain.allowed_end_time, tz_name
+        ):
+            return 0
+
+        sent_today = await redis_service.get_daily_stat('sent')
+        if sent_today >= brain.max_daily_messages:
+            return 0
+
+        # 1. Check manually enqueued follow-up batch first
+        target_lead_id = await redis_service.dequeue_followup()
+        is_manual_queue = target_lead_id is not None
+
+        # 2. If manual queue empty and auto follow-up enabled, pick oldest eligible next-day lead
+        if target_lead_id is None and bool(brain.followup_enabled):
+            max_fu = max(1, int(brain.max_followups or 2))
+            res = await db.execute(
+                select(Lead)
+                .options(selectinload(Lead.messages))
+                .where(
+                    Lead.stage.in_(('abordado', 'em_conversa_ia')),
+                    Lead.ai_active.is_(True),
+                    Lead.dispatch_error.is_(None),
+                )
+                .order_by(Lead.last_message_at.asc().nullsfirst())
+            )
+            candidates = list(res.scalars().all())
+            for cand in candidates:
+                classified = classify_lead_silence(
+                    cand, handoff_triggers=brain.handoff_triggers
+                )
+                if classified is None:
+                    continue
+                _, last_out_dt, _ = classified
+
+                # Optional auto-classify as sem_interesse after final follow-up goes unanswered past delay
+                if cand.followup_count >= max_fu:
+                    if bool(brain.followup_auto_no_interest) and is_followup_due(
+                        lead=cand,
+                        last_outbound_dt=last_out_dt,
+                        brain=brain,
+                        tz_name=tz_name,
+                        now=now_utc,
+                    ):
+                        cand.stage = 'sem_interesse'
+                        cand.ai_active = False
+                        await db.commit()
+                        await redis_service.publish_event(
+                            'lead_updated',
+                            {'lead_id': cand.id, 'stage': 'sem_interesse'},
+                        )
+                        logger.info(
+                            'Lead %s classificado automaticamente como sem_interesse após %s lembretes sem retorno.',
+                            cand.company_name,
+                            cand.followup_count,
+                            extra={'event': 'followup_auto_closed', 'lead_id': cand.id},
+                        )
+                    continue
+
+                if is_followup_due(
+                    lead=cand,
+                    last_outbound_dt=last_out_dt,
+                    brain=brain,
+                    tz_name=tz_name,
+                    now=now_utc,
+                ):
+                    target_lead_id = cand.id
+                    break
+
+        if not target_lead_id:
+            return 0
+
+        lock_token = await redis_service.acquire_lead_lock(target_lead_id, ttl_seconds=45)
+        if not lock_token:
+            if is_manual_queue:
+                await redis_service.enqueue_followup(target_lead_id)
+            return 0
+
+        try:
+            res = await db.execute(
+                select(Lead)
+                .options(selectinload(Lead.messages))
+                .where(Lead.id == target_lead_id)
+            )
+            lead = res.scalar_one_or_none()
+            if lead is None:
+                return 0
+
+            # Re-check silence under lock (in case human replied while queued!)
+            if classify_lead_silence(lead, handoff_triggers=brain.handoff_triggers) is None:
+                return 0
+
+            sent_ok, _ = await send_followup_to_lead(
+                db=db,
+                lead=lead,
+                brain=brain,
+                redis_service=redis_service,
+                evolution_service=evolution_service,
+            )
+            if not sent_ok:
+                return 15
+
+            min_s = max(10, brain.min_interval_sec)
+            max_s = max(min_s, brain.max_interval_sec)
+            delay = random.randint(min_s, max_s)
+            await redis_service.set_next_dispatch_at(time.time() + delay)
+            return delay
+        finally:
+            await redis_service.release_lead_lock(target_lead_id, lock_token)
+
+
 async def dispatch_loop(
     redis_service: RedisService, evolution_service: EvolutionService
 ) -> None:
@@ -408,6 +540,15 @@ async def dispatch_loop(
                 evolution_service=evolution_service,
                 tz_name=settings.timezone,
             )
+            if wait_seconds <= 3:
+                fu_delay = await process_one_followup(
+                    session_factory=AsyncSessionLocal,
+                    redis_service=redis_service,
+                    evolution_service=evolution_service,
+                    tz_name=settings.timezone,
+                )
+                if fu_delay > 0:
+                    wait_seconds = fu_delay
             await asyncio.sleep(max(1, wait_seconds))
         except Exception as exc:
             logger.exception('Erro no loop de disparos: %s', exc)
