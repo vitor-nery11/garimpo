@@ -109,6 +109,13 @@ def _normalize_caps(name: str) -> str:
     return ' '.join(result_words)
 
 
+LEADING_SEO_CITY_PREFIX_RE = re.compile(
+    r'^(?:dentista|cl[ií]nica\s+odontol[oó]gica|advogad[oa]|oficina|est[eé]tica|imobili[áa]ria)'
+    r'(?:\s+(?:em\s+)?[A-Za-zÀ-ÿ\s]{2,25})?\s*[-–—|]\s*(.+)$',
+    re.IGNORECASE,
+)
+
+
 def clean_company_name(company_name: str, city: str = '') -> str:
     """Clean verbose Google Maps SEO titles so messages sound written by a real human."""
     name = (company_name or '').strip()
@@ -116,6 +123,16 @@ def clean_company_name(company_name: str, city: str = '') -> str:
         return ''
 
     name = re.sub(r'\s*\([^)]*\)\s*', ' ', name).strip()
+
+    # Fix missing space after Dr./Dra. (e.g. "Dra.Caroline Nassri" -> "Dra. Caroline Nassri")
+    name = re.sub(r'\b(Dr|Dra)\.([A-Za-zÀ-ÿ])', r'\1. \2', name)
+
+    # Strip SEO prefix like "Dentista Ilhéus- Bio Clean Clínica Odontológica" -> "Bio Clean Clínica Odontológica"
+    seo_match = LEADING_SEO_CITY_PREFIX_RE.match(name)
+    if seo_match:
+        tail = seo_match.group(1).strip()
+        if len(tail) >= 4:
+            name = tail
 
     for sep in (' | ', '|', ' - ', ' – ', ' — '):
         if sep in name:
@@ -235,6 +252,9 @@ def choose_first_message(
     is_solo = is_personal_professional_name(lead.company_name)
     art = article_for_company(short_name)
     prep_de = 'de' if is_solo else ('do' if art == 'o' else 'da')
+    niche_natural = (lead.niche or '').strip().lower() or 'serviços locais'
+    lead_seed = sum(ord(c) for c in lead.id[:6]) if lead.id else 0
+    rot_idx = sent_today + lead_seed
     greeting = (
         f'Olá, {short_name}! Tudo bem?'
         if is_solo
@@ -263,7 +283,7 @@ def choose_first_message(
         chosen_text = variations[sent_today % len(variations)]
         return _adapt_to_singular(chosen_text) if is_solo else chosen_text
 
-    # 2. Businesses with Instagram / Linktree / Free site — rotate across 3 distinct variations (anti-spam!)
+    # 2. Businesses with Instagram / Linktree / Free site — rotate across 5 distinct variations (anti-spam!)
     if lead.diagnostic == 'so_instagram':
         ig_variations = (
             [
@@ -273,7 +293,7 @@ def choose_first_message(
                     f'Você sente que perde parte de quem pesquisa direto no Google ou já capta bem por lá?'
                 ),
                 (
-                    f'Oi, {short_name}! Estava olhando opções de {lead.niche} em {short_city} no Maps '
+                    f'Oi, {short_name}! Estava olhando opções de {niche_natural} em {short_city} no Maps '
                     f'e vi que o link do seu perfil leva para rede social. Hoje a maioria dos seus '
                     f'clientes chega por indicação e Instagram mesmo?'
                 ),
@@ -281,6 +301,16 @@ def choose_first_message(
                     f'Olá, {short_name}! Encontrei seu perfil aqui em {short_city} no Google e vi '
                     f'que ainda não há um site oficial vinculado (só link externo). Pergunta rápida '
                     f'sem compromisso: hoje você busca atrair mais clientes vindos do Google ou a agenda já está cheia?'
+                ),
+                (
+                    f'Oi, {short_name}, tudo certo? Pesquisando {niche_natural} em {short_city} vi '
+                    f'seu perfil no Google levando direto pro Instagram. Quem te encontra pelo Google hoje '
+                    f'já chega pronto pra agendar ou costuma mandar muitas dúvidas básicas antes?'
+                ),
+                (
+                    f'Olá, {short_name}! Vi seu cadastro no Google Maps aqui em {short_city} usando '
+                    f'apenas rede social no lugar de site próprio. Você já chegou a pensar em ter uma página '
+                    f'rápida ligada ao Google para filtrar curiosos antes do WhatsApp?'
                 ),
             ]
             if is_solo
@@ -291,7 +321,7 @@ def choose_first_message(
                     f'perdem parte de quem busca direto no Google ou hoje já captam bem esse público?'
                 ),
                 (
-                    f'Oi, pessoal {prep_de} {short_name}! Estava olhando opções de {lead.niche} em '
+                    f'Oi, pessoal {prep_de} {short_name}! Estava olhando opções de {niche_natural} em '
                     f'{short_city} no Maps e vi que o perfil leva para rede social em vez de site próprio. '
                     f'Hoje a maioria dos clientes chega por indicação e Instagram mesmo?'
                 ),
@@ -300,9 +330,19 @@ def choose_first_message(
                     f'que o perfil usa apenas link externo/rede social. Pergunta rápida sem compromisso: '
                     f'hoje vocês têm interesse em captar mais pedidos vindos do Google ou a agenda já está no limite?'
                 ),
+                (
+                    f'Oi, tudo bem? Pesquisando {niche_natural} em {short_city} encontrei {art} '
+                    f'{short_name} no Google usando link de rede social no lugar de site. Hoje quem chega '
+                    f'pelo Google já vem pronto pra agendar ou ainda tira muitas dúvidas no WhatsApp?'
+                ),
+                (
+                    f'Olá! Vi {art} {short_name} no Google Maps em {short_city} e percebi que vocês '
+                    f'ainda não têm uma página própria conectada ao perfil. A captação de novos clientes '
+                    f'hoje acontece mais por indicação e Instagram mesmo?'
+                ),
             ]
         )
-        return ig_variations[sent_today % len(ig_variations)]
+        return ig_variations[rot_idx % len(ig_variations)]
 
     def _mentions_instagram(content: str) -> bool:
         low = content.lower()
@@ -328,25 +368,24 @@ def choose_first_message(
             chosen = matching[sent_today % len(matching)]
             return render_first_message(chosen.get('content', ''), lead)
 
-        fallbacks = [
-            (
-                f'{greeting} no Google e notei que o perfil ainda está sem um site oficial '
-                f'vinculado. Hoje a maioria dos clientes chega por indicação e redes sociais mesmo?'
-                if not is_solo
-                else f'{greeting} Encontrei seu perfil aqui em {short_city} no Google e notei que ainda '
-                f'está sem site oficial vinculado. Hoje a maioria dos clientes chega por indicação mesmo?'
-            ),
-            (
-                f'Olá! Vi {art} {short_name} no Google Maps aqui em {short_city} e notei que ainda '
-                f'não têm um site próprio ligado ao perfil. Pergunta rápida sem compromisso: hoje vocês '
-                f'têm interesse em atrair mais pedidos vindos do Google ou a agenda já está no limite?'
-                if not is_solo
-                else f'{greeting} Vi seu perfil no Google Maps aqui em {short_city} e notei que ainda '
-                f'está sem site próprio vinculado. Pergunta rápida sem compromisso: hoje você tem interesse '
-                f'em atrair mais contatos vindos do Google ou a agenda já está no limite?'
-            ),
-        ]
-        return fallbacks[sent_today % len(fallbacks)]
+        fallbacks = (
+            [
+                f'{greeting} Encontrei seu perfil aqui em {short_city} no Google e notei que ainda está sem site oficial vinculado. Hoje a maioria dos clientes chega por indicação mesmo?',
+                f'{greeting} Vi seu perfil no Google Maps aqui em {short_city} e notei que ainda está sem site próprio vinculado. Pergunta rápida sem compromisso: hoje você tem interesse em atrair mais contatos vindos do Google ou a agenda já está no limite?',
+                f'Oi, {short_name}! Pesquisando {niche_natural} em {short_city} encontrei seu perfil no Google, mas sem link de site próprio. Quem te acha pelo Google hoje já chama pronto pra agendar ou costuma chegar cheio de dúvidas?',
+                f'Olá, {short_name}, tudo certo? Vi seu cadastro no Google Maps em {short_city} sem página oficial conectada. Hoje sua captação de novos clientes depende mais de indicação e redes sociais?',
+                f'Oi, {short_name}! Tudo bem? Notei no Google aqui de {short_city} que seu perfil ainda não tem um site oficial ligado a ele. Você já pensou em estruturar uma página rápida focada em trazer contatos direto pro WhatsApp?',
+            ]
+            if is_solo
+            else [
+                f'{greeting} no Google e notei que o perfil ainda está sem um site oficial vinculado. Hoje a maioria dos clientes chega por indicação e redes sociais mesmo?',
+                f'Olá! Vi {art} {short_name} no Google Maps aqui em {short_city} e notei que ainda não têm um site próprio ligado ao perfil. Pergunta rápida sem compromisso: hoje vocês têm interesse em atrair mais pedidos vindos do Google ou a agenda já está no limite?',
+                f'Oi, pessoal {prep_de} {short_name}! Pesquisando {niche_natural} em {short_city} encontrei o perfil de vocês no Google, mas sem site oficial vinculado. Hoje a maioria dos contatos chega por indicação e Instagram mesmo?',
+                f'Olá, tudo bem? Encontrei {art} {short_name} no Google em {short_city} e vi que o perfil ainda não leva para um site próprio. Quem encontra vocês pelo Google hoje já chega pronto pra agendar ou costuma tirar muitas dúvidas antes?',
+                f'Oi! Tudo certo por aí? Vi o perfil {prep_de} {short_name} aqui em {short_city} no Maps sem site conectado. Vocês têm buscado aumentar a captação de novos clientes pelo Google neste mês?',
+            ]
+        )
+        return fallbacks[rot_idx % len(fallbacks)]
 
     non_contradictory = [
         t

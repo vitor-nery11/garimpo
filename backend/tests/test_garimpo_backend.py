@@ -2403,6 +2403,81 @@ async def test_rag_knowledge_base_crud_retrieval_niche_isolation_and_brain_simul
         assert '99955-4433' not in promoted['content']
         assert '[telefone]' in promoted['content']
 
+        # 6. Regression guards for lunch away auto-replies, emoji IVR (1️⃣-6️⃣), and SEO/Dra. name cleanup
+        from app.services.sdr.guards import (
+            detect_ivr_commercial_option,
+            is_away_or_wait_auto_reply,
+        )
+        from app.worker.templates import choose_first_message, clean_company_name
+
+        # 6a. OralFace & Werner lunch away auto-replies are silenced
+        oralface_hist = [
+            Message(id='of1', lead_id='l-of', sender='ai', text='Olá! Vi a OralFace...', created_at=now),
+            Message(
+                id='of2',
+                lead_id='l-of',
+                sender='lead',
+                text='No momento não estamos disponível, nossos horários de atendimento são: 8h às 12h e 14h às 18h.',
+                created_at=now,
+            ),
+        ]
+        assert is_away_or_wait_auto_reply(oralface_hist) is True
+
+        werner_hist = [
+            Message(id='w1', lead_id='l-w', sender='ai', text='Olá! Vi a Werner...', created_at=now),
+            Message(
+                id='w2',
+                lead_id='l-w',
+                sender='lead',
+                text='Werner Odontologia agradece seu contato. Não estamos disponíveis no momento. Deixe sua mensagem que assim que possível entraremos em contato.',
+                created_at=now,
+            ),
+        ]
+        assert is_away_or_wait_auto_reply(werner_hist) is True
+
+        # 6b. Emoji IVR menu (Dra. Claudia Gregori 1️⃣..6️⃣ Outros assuntos) returns '6'
+        emoji_ivr_hist = [
+            Message(id='iv1', lead_id='l-iv', sender='ai', text='Olá, Dra. Claudia!', created_at=now),
+            Message(
+                id='iv2',
+                lead_id='l-iv',
+                sender='lead',
+                text=(
+                    'Escolha uma das opções abaixo:\n'
+                    '1️⃣ Agendamento de consulta inicial\n'
+                    '2️⃣ Avaliação\n'
+                    '6️⃣ Outros assuntos'
+                ),
+                created_at=now,
+            ),
+        ]
+        assert detect_ivr_commercial_option(emoji_ivr_hist) == '6'
+
+        # 6c. SEO prefix + glued Dra. name cleanup + lowercase natural niche
+        assert (
+            clean_company_name('Dentista Ilhéus- Bio Clean Clínica Odontológica', 'Ilhéus, BA')
+            == 'Bio Clean Clínica Odontológica'
+        )
+        assert (
+            clean_company_name(
+                'Dra.Caroline Nassri | Consultório Odontológico Endodontia', 'Ilhéus, BA'
+            )
+            == 'Dra. Caroline Nassri'
+        )
+        lead_bio = Lead(
+            id='bio-1',
+            company_name='Dentista Ilhéus- Bio Clean Clínica Odontológica',
+            niche='Clínica Odontológica',
+            city='Ilhéus, BA',
+            phone='5573991106752',
+            diagnostic='so_instagram',
+        )
+        msg_bio = choose_first_message(lead_bio, [], 1)
+        assert 'Dentista Ilhéus' not in msg_bio
+        assert 'Bio Clean Clínica Odontológica' in msg_bio
+        assert 'Clínica Odontológica em Ilhéus' not in msg_bio
+
+
 
 
 

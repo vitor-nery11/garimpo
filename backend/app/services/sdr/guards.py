@@ -96,6 +96,7 @@ WRONG_CHANNEL_HEURISTIC_PHRASES = (
 AWAY_AUTO_REPLY_PHRASES = (
     'aguarde nosso retorno',
     'aguardar nosso retorno',
+    'aguarde um momento que iremos atender',
     'em breve retornaremos',
     'favor aguardar',
     'aguarde que em breve',
@@ -104,12 +105,30 @@ AWAY_AUTO_REPLY_PHRASES = (
     'fora do horário de atendimento',
     'fora do horario de atendimento',
     'no momento estamos ausentes',
+    'não estamos disponível',
+    'nao estamos disponivel',
+    'não estamos disponíveis',
+    'nao estamos disponiveis',
+    'nossos horários de atendimento',
+    'nossos horarios de atendimento',
+    'nosso horário de atendimento',
+    'nosso horario de atendimento',
     'assim que possível retornaremos',
     'assim que possivel retornaremos',
+    'assim que possível entraremos em contato',
+    'assim que possivel entraremos em contato',
+    'deixe sua mensagem que assim que possível',
+    'deixe sua mensagem que assim que possivel',
+    'retornaremos assim que possível',
+    'retornaremos assim que possivel',
     'em breve entraremos em contato',
     'logo responderemos',
     'retornaremos seu contato',
     'estamos fechados no momento',
+    'estamos em horário de almoço',
+    'estamos em horario de almoco',
+    'estamos no horário de almoço',
+    'estamos no horario de almoco',
     'nosso atendimento funciona de',
     'horário de atendimento:',
     'horario de atendimento:',
@@ -126,7 +145,9 @@ AWAY_AUTO_REPLY_PHRASES = (
     'em breve um de nossos',
 )
 
-IVR_OPTION_LINE_RE = re.compile(r'^\s*\*?(\d{1,2})\*?\s*[-–—.):\]]\s*(.+)$')
+IVR_OPTION_LINE_RE = re.compile(
+    r'^\s*\*?(\d{1,2})\*?(?:\ufe0f?\u20e3|\s*[-–—.):\]])\s*(.+)$'
+)
 IVR_COMMERCIAL_KEYWORDS = (
     'apresentar meu serviço',
     'apresentar meu servico',
