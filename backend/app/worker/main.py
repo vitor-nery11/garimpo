@@ -26,6 +26,7 @@ from app.services.followup_service import (
     send_followup_to_lead,
 )
 from app.services.prospecting_service import brazil_phone_variants
+from app.services.rag_service import retrieve_relevant_chunks
 from app.services.redis_service import RedisService
 from app.worker.reconciler import reconcile_queued_leads
 from app.worker.templates import (
@@ -354,6 +355,33 @@ async def process_ready_debounces(
                 brain = await get_or_create_brain_settings(db)
                 conn = await get_or_create_connection_settings(db)
 
+                rag_query = '\n'.join(buffered).strip()
+                if not rag_query:
+                    rag_query = next(
+                        (
+                            m.text
+                            for m in reversed(list(lead.messages))
+                            if m.sender == 'lead'
+                        ),
+                        '',
+                    )
+                try:
+                    retrieved_chunks = await retrieve_relevant_chunks(
+                        db,
+                        query=rag_query,
+                        niche=lead.niche,
+                        provider=conn.ai_provider,
+                        api_key=conn.ai_api_key,
+                        top_k=3,
+                    )
+                except Exception as rag_exc:
+                    logger.warning(
+                        'Falha ao consultar RAG para %s (%s) — seguindo sem contexto extra.',
+                        lead.company_name,
+                        rag_exc,
+                    )
+                    retrieved_chunks = []
+
                 try:
                     decision = await ai_service.evaluate_conversation(
                         lead=lead,
@@ -361,6 +389,7 @@ async def process_ready_debounces(
                         brain=brain,
                         provider=conn.ai_provider,
                         api_key=conn.ai_api_key,
+                        retrieved_chunks=retrieved_chunks,
                     )
                 except Exception as exc:
                     await redis_service.increment_daily_stat('ai_errors', 1)

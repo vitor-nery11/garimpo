@@ -1,4 +1,4 @@
-import type { BrainConfig } from '../../types/garimpo';
+import type { BrainConfig, RagSourceBadge } from '../../types/garimpo';
 
 export type SimulatorMode = 'screen' | 'whatsapp';
 
@@ -9,6 +9,7 @@ export interface SimMessage {
   timeLabel: string;
   reason?: string | null;
   alternativeChannel?: string | null;
+  ragSources?: RagSourceBadge[];
 }
 
 export const QUICK_LEAD_REPLIES = [

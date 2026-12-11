@@ -72,6 +72,8 @@ export function useGarimpoEvents({ enabled, onEvent }: UseGarimpoEventsOptions) 
           parsed.type === 'circuit_breaker_tripped'
         ) {
           void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+        } else if (parsed.type === 'knowledge_updated') {
+          void queryClient.invalidateQueries({ queryKey: ['knowledge'] });
         }
       } catch {
         // Ignore malformed SSE frames

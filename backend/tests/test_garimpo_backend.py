@@ -2212,6 +2212,199 @@ async def test_antiban_v2_shields_and_batch_dlq_recovery(test_env, monkeypatch):
         assert r_job_status.json()['status'] == 'cancelled'
 
 
+@pytest.mark.asyncio
+async def test_rag_knowledge_base_crud_retrieval_niche_isolation_and_brain_simulator(
+    test_env,
+):
+    from datetime import datetime, timezone
+    from app.models.lead import BrainSettings, Lead, Message
+    from app.services.rag_service import retrieve_relevant_chunks
+    from app.services.sdr.prompts import build_system_prompt
+
+    app = test_env['app']
+    session_factory = test_env['session_factory']
+    transport = ASGITransport(app=app)
+
+    async with AsyncClient(transport=transport, base_url='http://test') as client:
+        # 1. Seed starter knowledge cards (idempotent on second call)
+        r_seed = await client.post('/api/v1/knowledge/seed-defaults')
+        assert r_seed.status_code == 200
+        assert r_seed.json()['created_count'] == 4
+        assert r_seed.json()['skipped_count'] == 0
+
+        r_seed_again = await client.post('/api/v1/knowledge/seed-defaults')
+        assert r_seed_again.status_code == 200
+        assert r_seed_again.json()['created_count'] == 0
+        assert r_seed_again.json()['skipped_count'] == 4
+
+        r_list = await client.get('/api/v1/knowledge')
+        assert r_list.status_code == 200
+        assert len(r_list.json()) == 4
+
+        # 2. Niche isolation & hybrid retrieval ranking
+        r_odonto = await client.post(
+            '/api/v1/knowledge/search',
+            json={
+                'query': 'paciente pesquisa implante e lente no google e cai no whatsapp',
+                'niche': 'Clínica Odontológica',
+                'top_k': 3,
+            },
+        )
+        assert r_odonto.status_code == 200
+        odonto_hits = r_odonto.json()
+        assert len(odonto_hits) >= 1
+        assert 'Odontológicas' in odonto_hits[0]['title']
+        assert all('OAB' not in h['title'] for h in odonto_hits)
+
+        r_adv = await client.post(
+            '/api/v1/knowledge/search',
+            json={
+                'query': 'provimento oab sobriedade escritorios juridicos',
+                'niche': 'Advocacia',
+                'top_k': 3,
+            },
+        )
+        assert r_adv.status_code == 200
+        adv_hits = r_adv.json()
+        assert len(adv_hits) >= 1
+        assert 'Advocacia' in adv_hits[0]['title']
+
+        # 3. Create custom doc, verify retrieval, toggle OFF -> excluded from retrieval, then delete
+        r_create = await client.post(
+            '/api/v1/knowledge',
+            json={
+                'title': 'Case Oficina Mecânica Express',
+                'category': 'case',
+                'niche_tag': 'Oficina Mecânica',
+                'content': (
+                    'Oficinas mecânicas perdem clientes de revisão automotiva e troca de óleo '
+                    'quando não têm página rápida no Google com botão direto de orçamento.'
+                ),
+            },
+        )
+        assert r_create.status_code == 201
+        custom_id = r_create.json()['id']
+        assert r_create.json()['chunk_count'] == 1
+
+        r_mech = await client.post(
+            '/api/v1/knowledge/search',
+            json={'query': 'revisao automotiva troca de oleo', 'niche': 'Oficina Mecânica'},
+        )
+        assert any(h['document_id'] == custom_id for h in r_mech.json())
+
+        r_tog = await client.patch(f'/api/v1/knowledge/{custom_id}/toggle')
+        assert r_tog.status_code == 200
+        assert r_tog.json()['enabled'] is False
+
+        r_mech_off = await client.post(
+            '/api/v1/knowledge/search',
+            json={'query': 'revisao automotiva troca de oleo', 'niche': 'Oficina Mecânica'},
+        )
+        assert all(h['document_id'] != custom_id for h in r_mech_off.json())
+
+        r_del = await client.delete(f'/api/v1/knowledge/{custom_id}')
+        assert r_del.status_code == 200
+        assert r_del.json() == {'deleted': True}
+
+        # 4. System prompt injects retrieved RAG context & Brain test-chat returns rag_sources
+        async with session_factory() as db:
+            chunks = await retrieve_relevant_chunks(
+                db,
+                query='já temos instagram e google meu negocio, site nao converte',
+                niche='Clínica Odontológica',
+            )
+            assert len(chunks) >= 1
+            prompt = build_system_prompt(
+                Lead(
+                    id='l-rag',
+                    company_name='Sorriso Vivo',
+                    niche='Clínica Odontológica',
+                    city='Ilhéus',
+                    neighborhood='Centro',
+                    phone='5573999000001',
+                    diagnostic='so_instagram',
+                ),
+                BrainSettings(
+                    persona_prompt='SDR consultivo',
+                    problem_solved='Sites de alta conversão',
+                    common_objections='',
+                    handoff_triggers='preço, reunião',
+                    templates=[],
+                ),
+                retrieved_chunks=chunks,
+            )
+            assert 'BASE DE CONHECIMENTO RECUPERADA (RAG' in prompt
+
+        r_sim = await client.post(
+            '/api/v1/settings/brain/test-chat',
+            json={
+                'company_name': 'Sorriso Vivo',
+                'niche': 'Clínica Odontológica',
+                'city': 'Ilhéus',
+                'diagnostic': 'so_instagram',
+                'persona_prompt': 'Consultor comercial educado.',
+                'problem_solved': 'Sites focados em agendamento pelo Google.',
+                'common_objections': '',
+                'handoff_triggers': 'preço, orçamento',
+                'messages': [
+                    {'sender': 'ai', 'text': 'Olá! Vi vocês no Google.'},
+                    {
+                        'sender': 'lead',
+                        'text': 'Já recebemos pacientes pelo Google Meu Negócio e Instagram, site não converte.',
+                    },
+                ],
+            },
+        )
+        assert r_sim.status_code == 200
+        assert len(r_sim.json()['rag_sources']) >= 1
+
+        # 5. Promote winning lead conversation into RAG (anonymizing phone numbers)
+        r_q = await client.post(
+            '/api/v1/prospecting/queue',
+            json={
+                'candidates': [
+                    {
+                        'company_name': 'Clínica Vencedora',
+                        'niche': 'Clínica Odontológica',
+                        'city': 'Ilhéus',
+                        'neighborhood': 'Centro',
+                        'phone': '5573999554433',
+                        'diagnostic': 'sem_site',
+                    }
+                ]
+            },
+        )
+        win_lead_id = r_q.json()['lead_ids'][0]
+        now = datetime.now(timezone.utc)
+        async with session_factory() as db:
+            db.add_all(
+                [
+                    Message(
+                        lead_id=win_lead_id,
+                        sender='lead',
+                        text='Gostei! Me liga no 73 99955-4433 para vermos a prévia.',
+                        created_at=now,
+                    ),
+                    Message(
+                        lead_id=win_lead_id,
+                        sender='user',
+                        text='Perfeito, vou montar a prévia sem compromisso e te chamo.',
+                        created_at=now,
+                    ),
+                ]
+            )
+            await db.commit()
+
+        r_prom = await client.post(f'/api/v1/knowledge/from-lead/{win_lead_id}')
+        assert r_prom.status_code == 200
+        promoted = r_prom.json()
+        assert promoted['category'] == 'conversa_vencedora'
+        assert promoted['source_lead_id'] == win_lead_id
+        assert '99955-4433' not in promoted['content']
+        assert '[telefone]' in promoted['content']
+
+
+
 
 
 

@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import {
+  BookOpen,
   Bot,
   ExternalLink,
   Flame,
@@ -16,6 +18,7 @@ import {
 } from 'lucide-react';
 import { DiagnosticBadge } from '../components/DiagnosticBadge';
 import { useGarimpo } from '../context/GarimpoContext';
+import { garimpoApi } from '../services/api';
 import type { FunnelStage } from '../types/garimpo';
 
 type ChatFilterTab = 'precisam_de_mim' | 'ia_conversando' | 'todos';
@@ -36,7 +39,9 @@ function matchesFilterTab(
 }
 
 export function ChatPage() {
+  const queryClient = useQueryClient();
   const {
+    backendMode,
     leads,
     selectedChatLeadId,
     setSelectedChatLeadId,
@@ -45,14 +50,41 @@ export function ChatPage() {
     deleteLead,
     moveLeadStage,
     syncWhatsAppHistory,
+    pushToast,
   } = useGarimpo();
 
   const [filterTab, setFilterTab] = useState<ChatFilterTab>('precisam_de_mim');
   const [searchQuery, setSearchQuery] = useState('');
   const [draft, setDraft] = useState('');
   const [isSyncing, setIsSyncing] = useState(false);
+  const [savingRagId, setSavingRagId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+
+  const handleSaveToRag = async (leadId: string) => {
+    if (backendMode !== 'api') {
+      pushToast('Disponível com backend conectado', 'Conecte a API para indexar conversas.', 'info');
+      return;
+    }
+    setSavingRagId(leadId);
+    try {
+      const doc = await garimpoApi.saveLeadToKnowledge(leadId);
+      await queryClient.invalidateQueries({ queryKey: ['knowledge'] });
+      pushToast(
+        'Conversa salva na Base RAG!',
+        `"${doc.title}" já está indexada para a IA usar como referência neste nicho.`,
+        'success'
+      );
+    } catch (err) {
+      pushToast(
+        'Erro ao salvar conversa no RAG',
+        err instanceof Error ? err.message : 'Tente novamente.',
+        'warning'
+      );
+    } finally {
+      setSavingRagId(null);
+    }
+  };
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const prevSelectedLeadIdRef = useRef<string | null>(selectedChatLeadId);
 
@@ -369,6 +401,23 @@ export function ChatPage() {
                     </span>
                     {activeLead.aiActive ? 'IA ativa' : 'IA pausada'}
                   </button>
+
+                  {activeLead.messages.length > 0 && (
+                    <button
+                      type="button"
+                      disabled={savingRagId === activeLead.id}
+                      onClick={() => void handleSaveToRag(activeLead.id)}
+                      title="Salvar esta conversa na Base de Conhecimento (RAG) como referência para a IA"
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-[#262626] hover:bg-[#323232] border border-[#353535] text-xs font-medium text-[#7BB5E8] transition-colors cursor-pointer disabled:opacity-50"
+                    >
+                      {savingRagId === activeLead.id ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <BookOpen className="w-3.5 h-3.5" />
+                      )}
+                      Salvar no RAG
+                    </button>
+                  )}
 
                   <a
                     href={`https://wa.me/${activeLead.phone}`}

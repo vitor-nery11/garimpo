@@ -28,6 +28,7 @@ from app.services.prospecting_service import (
     brazil_phone_variants,
     normalize_brazil_phone,
 )
+from app.services.rag_service import retrieve_relevant_chunks
 from app.services.redis_service import RedisService
 
 router = APIRouter(tags=['Configurações & Conexões'])
@@ -200,6 +201,18 @@ async def test_brain_chat(
         for idx, m in enumerate(payload.messages)
     ]
 
+    rag_query = next(
+        (m.text for m in reversed(payload.messages) if m.sender == 'lead'), ''
+    )
+    retrieved_chunks = await retrieve_relevant_chunks(
+        db,
+        query=rag_query,
+        niche=payload.niche,
+        provider=conn.ai_provider,
+        api_key=conn.ai_api_key,
+        top_k=3,
+    )
+
     ai_service = AiSdrService()
     try:
         decision = await ai_service.evaluate_conversation(
@@ -208,6 +221,7 @@ async def test_brain_chat(
             brain=simulated_brain,
             provider=conn.ai_provider,
             api_key=conn.ai_api_key,
+            retrieved_chunks=retrieved_chunks,
         )
     except Exception as exc:
         raise HTTPException(
@@ -223,6 +237,7 @@ async def test_brain_chat(
         alternative_channel=decision.alternative_channel,
         provider_used=decision.provider_used,
         model_used=decision.model_used,
+        rag_sources=decision.rag_sources,
     )
 
 

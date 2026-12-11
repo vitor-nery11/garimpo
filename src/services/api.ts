@@ -11,6 +11,9 @@ import type {
   FollowupStatus,
   FunnelStage,
   IntegrationErrors,
+  KnowledgeCategory,
+  KnowledgeDocument,
+  KnowledgeSearchHit,
   Lead,
   LeadTemperature,
   MessageSender,
@@ -18,6 +21,7 @@ import type {
   ProspectingJobProgress,
   ProspectingRunItem,
   ProspectingSearchOptions,
+  RagSourceBadge,
   SilenceReason,
   SiteDiagnostic,
   TerritoryCoverageItem,
@@ -378,6 +382,60 @@ interface ApiFollowupOverview {
   queued_count: number;
   completed_count: number;
   candidates: ApiFollowupCandidate[];
+}
+
+interface ApiKnowledgeDocument {
+  id: string;
+  title: string;
+  category: KnowledgeCategory;
+  niche_tag: string;
+  content: string;
+  source_lead_id?: string | null;
+  enabled: boolean;
+  chunk_count: number;
+  embedding_model: string;
+  created_at: string;
+  updated_at: string;
+}
+
+interface ApiKnowledgeSearchHit {
+  document_id: string;
+  title: string;
+  category: string;
+  niche_tag: string;
+  content: string;
+  score: number;
+  match_mode: string;
+}
+
+export function mapApiKnowledgeDocument(
+  dto: ApiKnowledgeDocument
+): KnowledgeDocument {
+  return {
+    id: dto.id,
+    title: dto.title,
+    category: dto.category,
+    nicheTag: dto.niche_tag,
+    content: dto.content,
+    sourceLeadId: dto.source_lead_id ?? null,
+    enabled: dto.enabled,
+    chunkCount: dto.chunk_count,
+    embeddingModel: dto.embedding_model,
+    createdAt: dto.created_at,
+    updatedAt: dto.updated_at,
+  };
+}
+
+export function mapApiKnowledgeHit(dto: ApiKnowledgeSearchHit): KnowledgeSearchHit {
+  return {
+    documentId: dto.document_id,
+    title: dto.title,
+    category: dto.category,
+    nicheTag: dto.niche_tag,
+    content: dto.content,
+    score: dto.score,
+    matchMode: dto.match_mode,
+  };
 }
 
 export function mapApiFollowupSettings(dto: ApiFollowupSettings): FollowupSettings {
@@ -862,6 +920,7 @@ export const garimpoApi = {
       alternative_channel: string | null;
       provider_used: string;
       model_used: string;
+      rag_sources?: RagSourceBadge[];
     }>(
       '/settings/brain/test-chat',
       {
@@ -958,4 +1017,108 @@ export const garimpoApi = {
     request<{ dismissed: boolean }>(`/followups/${leadId}/dismiss`, {
       method: 'POST',
     }),
+
+  listKnowledgeDocuments: async (): Promise<KnowledgeDocument[]> => {
+    const res = await request<ApiKnowledgeDocument[]>('/knowledge');
+    return res.map(mapApiKnowledgeDocument);
+  },
+
+  createKnowledgeDocument: async (payload: {
+    title: string;
+    category: KnowledgeCategory;
+    nicheTag: string;
+    content: string;
+    enabled?: boolean;
+  }): Promise<KnowledgeDocument> => {
+    const res = await request<ApiKnowledgeDocument>(
+      '/knowledge',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          title: payload.title,
+          category: payload.category,
+          niche_tag: payload.nicheTag,
+          content: payload.content,
+          enabled: payload.enabled ?? true,
+        }),
+      },
+      20000
+    );
+    return mapApiKnowledgeDocument(res);
+  },
+
+  updateKnowledgeDocument: async (
+    docId: string,
+    payload: {
+      title: string;
+      category: KnowledgeCategory;
+      nicheTag: string;
+      content: string;
+      enabled?: boolean;
+    }
+  ): Promise<KnowledgeDocument> => {
+    const res = await request<ApiKnowledgeDocument>(
+      `/knowledge/${docId}`,
+      {
+        method: 'PUT',
+        body: JSON.stringify({
+          title: payload.title,
+          category: payload.category,
+          niche_tag: payload.nicheTag,
+          content: payload.content,
+          enabled: payload.enabled ?? true,
+        }),
+      },
+      20000
+    );
+    return mapApiKnowledgeDocument(res);
+  },
+
+  toggleKnowledgeDocument: async (docId: string): Promise<KnowledgeDocument> => {
+    const res = await request<ApiKnowledgeDocument>(`/knowledge/${docId}/toggle`, {
+      method: 'PATCH',
+    });
+    return mapApiKnowledgeDocument(res);
+  },
+
+  deleteKnowledgeDocument: (docId: string) =>
+    request<{ deleted: boolean }>(`/knowledge/${docId}`, { method: 'DELETE' }),
+
+  searchKnowledgeBase: async (
+    query: string,
+    niche = '',
+    topK = 3
+  ): Promise<KnowledgeSearchHit[]> => {
+    const res = await request<ApiKnowledgeSearchHit[]>(
+      '/knowledge/search',
+      {
+        method: 'POST',
+        body: JSON.stringify({ query, niche, top_k: topK }),
+      },
+      15000
+    );
+    return res.map(mapApiKnowledgeHit);
+  },
+
+  seedDefaultKnowledge: async () => {
+    const res = await request<{
+      created_count: number;
+      skipped_count: number;
+      documents: ApiKnowledgeDocument[];
+    }>('/knowledge/seed-defaults', { method: 'POST' }, 25000);
+    return {
+      createdCount: res.created_count,
+      skippedCount: res.skipped_count,
+      documents: res.documents.map(mapApiKnowledgeDocument),
+    };
+  },
+
+  saveLeadToKnowledge: async (leadId: string): Promise<KnowledgeDocument> => {
+    const res = await request<ApiKnowledgeDocument>(
+      `/knowledge/from-lead/${leadId}`,
+      { method: 'POST' },
+      20000
+    );
+    return mapApiKnowledgeDocument(res);
+  },
 };

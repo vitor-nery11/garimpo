@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import {
+  BookOpen,
   BrainCircuit,
   CheckCircle2,
   Clock,
@@ -13,7 +15,9 @@ import {
   Trash2,
 } from 'lucide-react';
 import { BrainTestChatModal } from '../components/BrainTestChatModal';
+import { KnowledgeBasePanel } from '../components/brain/KnowledgeBasePanel';
 import { useGarimpo } from '../context/GarimpoContext';
+import { garimpoApi } from '../services/api';
 import type { BrainConfig } from '../types/garimpo';
 
 const TEMPLATE_VARIABLES = ['{nome_empresa}', '{cidade}', '{nicho}'] as const;
@@ -73,12 +77,21 @@ const ACTIVE_ANTIBAN_SHIELDS = [
 ] as const;
 
 export function BrainPage() {
-  const { brainConfig, updateBrainConfig } = useGarimpo();
+  const { backendMode, authState, brainConfig, updateBrainConfig } = useGarimpo();
+  const [brainTab, setBrainTab] = useState<'prompt' | 'rag'>('prompt');
   const [form, setForm] = useState<BrainConfig>(brainConfig);
   const [testModalOpen, setTestModalOpen] = useState(false);
   const [focusedTemplateId, setFocusedTemplateId] = useState<string>(
     brainConfig.templates[0]?.id ?? ''
   );
+
+  const knowledgeCountQuery = useQuery({
+    queryKey: ['knowledge'],
+    queryFn: () => garimpoApi.listKnowledgeDocuments(),
+    enabled: backendMode === 'api' && authState.authenticated,
+    staleTime: 15000,
+  });
+  const activeRagCount = (knowledgeCountQuery.data ?? []).filter((d) => d.enabled).length;
 
   useEffect(() => {
     setForm(brainConfig);
@@ -179,15 +192,15 @@ export function BrainPage() {
 
   return (
     <>
-      <form onSubmit={handleSave} className="space-y-6">
+      <div className="space-y-6">
         {/* Header */}
-        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-5 border-b border-[#2B2B2B]">
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-4 border-b border-[#2B2B2B]">
           <div>
             <h2 className="text-[26px] font-semibold tracking-[-0.02em] text-[#EFEFEF] leading-tight">
               Cérebro da IA
             </h2>
             <p className="text-[13.5px] text-[#9B9A97] mt-1">
-              Prompt comercial, variações de abertura e regras de proteção anti-ban.
+              Prompt comercial, Base de Conhecimento (RAG) e blindagens anti-ban.
             </p>
           </div>
 
@@ -201,15 +214,55 @@ export function BrainPage() {
               Testar modelo
             </button>
 
-            <button
-              type="submit"
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md bg-[#EBEBEB] hover:bg-white text-[#191919] font-medium text-xs transition-colors cursor-pointer"
-            >
-              <Save className="w-3.5 h-3.5" />
-              Salvar alterações
-            </button>
+            {brainTab === 'prompt' && (
+              <button
+                type="submit"
+                form="brain-config-form"
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md bg-[#EBEBEB] hover:bg-white text-[#191919] font-medium text-xs transition-colors cursor-pointer"
+              >
+                <Save className="w-3.5 h-3.5" />
+                Salvar alterações
+              </button>
+            )}
           </div>
         </div>
+
+        {/* Clean Notion View Switcher */}
+        <div className="flex flex-wrap items-center gap-1.5 border-b border-[#262626] pb-3">
+          <button
+            type="button"
+            onClick={() => setBrainTab('prompt')}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer ${
+              brainTab === 'prompt'
+                ? 'bg-white/[0.11] text-[#EFEFEF] border border-[#3E3E3E]'
+                : 'bg-transparent text-[#9B9A97] border border-transparent hover:bg-white/[0.04] hover:text-[#EFEFEF]'
+            }`}
+          >
+            <BrainCircuit className="w-3.5 h-3.5 text-[#C09EEB]" />
+            Prompt & Anti-Ban
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setBrainTab('rag')}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer ${
+              brainTab === 'rag'
+                ? 'bg-white/[0.11] text-[#EFEFEF] border border-[#3E3E3E]'
+                : 'bg-transparent text-[#9B9A97] border border-transparent hover:bg-white/[0.04] hover:text-[#EFEFEF]'
+            }`}
+          >
+            <BookOpen className="w-3.5 h-3.5 text-[#7BB5E8]" />
+            Base de Conhecimento (RAG)
+            <span className="px-1.5 py-0.5 rounded bg-white/[0.08] font-mono text-[10.5px] text-[#DFDFDD]">
+              {activeRagCount}
+            </span>
+          </button>
+        </div>
+
+        {brainTab === 'rag' ? (
+          <KnowledgeBasePanel />
+        ) : (
+        <form id="brain-config-form" onSubmit={handleSave} className="space-y-6">
 
         <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
           {/* Left: Prompt & Persona */}
@@ -535,7 +588,9 @@ export function BrainPage() {
             </div>
           </div>
         </div>
-      </form>
+        </form>
+        )}
+      </div>
 
       <BrainTestChatModal
         open={testModalOpen}

@@ -5,6 +5,7 @@ from app.api.routes import (
     dashboard,
     events,
     followups,
+    knowledge,
     leads,
     prospecting,
     settings,
@@ -21,5 +22,6 @@ api_router.include_router(dashboard.router, dependencies=protected)
 api_router.include_router(prospecting.router, dependencies=protected)
 api_router.include_router(leads.router, dependencies=protected)
 api_router.include_router(followups.router, dependencies=protected)
+api_router.include_router(knowledge.router, dependencies=protected)
 api_router.include_router(settings.router, dependencies=protected)
 api_router.include_router(events.router, dependencies=protected)

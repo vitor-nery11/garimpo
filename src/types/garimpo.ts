@@ -269,3 +269,43 @@ export interface ToastNotification {
   description?: string;
   type: 'success' | 'info' | 'warning';
 }
+
+export type KnowledgeCategory =
+  | 'objecao'
+  | 'case'
+  | 'faq'
+  | 'servico'
+  | 'conversa_vencedora';
+
+export interface KnowledgeDocument {
+  id: string;
+  title: string;
+  category: KnowledgeCategory;
+  nicheTag: string;
+  content: string;
+  sourceLeadId?: string | null;
+  enabled: boolean;
+  chunkCount: number;
+  embeddingModel: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface KnowledgeSearchHit {
+  documentId: string;
+  title: string;
+  category: string;
+  nicheTag: string;
+  content: string;
+  score: number;
+  matchMode: string;
+}
+
+export interface RagSourceBadge {
+  document_id: string;
+  title: string;
+  category: string;
+  niche_tag: string;
+  score: number;
+  match_mode: string;
+}

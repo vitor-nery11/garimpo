@@ -12,6 +12,8 @@ import {
 import {
   mapApiFollowupOverview,
   mapApiIntegrationErrors,
+  mapApiKnowledgeDocument,
+  mapApiKnowledgeHit,
   mapApiLead,
 } from '../services/api';
 import { pathToTab, TAB_TO_PATH } from '../utils/storage';
@@ -258,5 +260,36 @@ describe('Garimpo frontend core', () => {
     fireEvent.click(screen.getByRole('button', { name: /Ontem/i }));
     expect(screen.getByText('Escritório Ontem Advocacia')).toBeInTheDocument();
     expect(screen.queryByText('Clínica Hoje Odonto')).not.toBeInTheDocument();
+  });
+
+  it('maps Knowledge Base (RAG) DTOs cleanly', () => {
+    const now = new Date().toISOString();
+    const doc = mapApiKnowledgeDocument({
+      id: 'k-1',
+      title: 'Playbook Odontologia',
+      category: 'case',
+      niche_tag: 'Clínica Odontológica',
+      content: 'Conteúdo sobre implantes e autoridade.',
+      source_lead_id: null,
+      enabled: true,
+      chunk_count: 1,
+      embedding_model: 'gemini:gemini-embedding-001',
+      created_at: now,
+      updated_at: now,
+    });
+    expect(doc.nicheTag).toBe('Clínica Odontológica');
+    expect(doc.chunkCount).toBe(1);
+
+    const hit = mapApiKnowledgeHit({
+      document_id: 'k-1',
+      title: 'Playbook Odontologia',
+      category: 'case',
+      niche_tag: 'Clínica Odontológica',
+      content: 'Conteúdo sobre implantes e autoridade.',
+      score: 0.87,
+      match_mode: 'hybrid',
+    });
+    expect(hit.documentId).toBe('k-1');
+    expect(hit.matchMode).toBe('hybrid');
   });
 });

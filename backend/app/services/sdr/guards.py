@@ -1,5 +1,5 @@
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Literal
 
 from app.models.lead import Message
@@ -14,6 +14,7 @@ class AiDecision:
     alternative_channel: str | None = None
     provider_used: str = 'offline_heuristic'
     model_used: str = 'heuristic'
+    rag_sources: list[dict[str, object]] = field(default_factory=list)
 
 
 HANDOFF_TOOL_SCHEMA = {

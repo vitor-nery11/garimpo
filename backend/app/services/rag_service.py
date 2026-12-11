@@ -1,0 +1,460 @@
+import asyncio
+from dataclasses import dataclass
+import logging
+import math
+import re
+import unicodedata
+
+from google import genai
+from google.genai import types as genai_types
+from openai import AsyncOpenAI
+from sqlalchemy import delete, select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
+
+from app.core.config import get_settings
+from app.models.knowledge import KnowledgeChunk, KnowledgeDocument
+from app.models.lead import Lead
+
+logger = logging.getLogger('garimpo.rag')
+
+PT_STOPWORDS: frozenset[str] = frozenset(
+    {
+        'a', 'o', 'e', 'de', 'da', 'do', 'das', 'dos', 'em', 'no', 'na', 'nos', 'nas',
+        'um', 'uma', 'uns', 'umas', 'por', 'para', 'pra', 'pro', 'com', 'sem', 'que',
+        'se', 'ao', 'aos', 'as', 'os', 'ou', 'mas', 'mais', 'muito', 'muita', 'ja',
+        'foi', 'ser', 'sao', 'esta', 'estao', 'este', 'esta', 'esse', 'essa', 'isso',
+        'isto', 'aqui', 'ali', 'la', 'como', 'quando', 'onde', 'qual', 'quais', 'quem',
+        'meu', 'minha', 'nosso', 'nossa', 'seu', 'sua', 'seus', 'suas', 'voce', 'voces',
+        'ele', 'ela', 'eles', 'elas', 'nos', 'eu', 'me', 'te', 'lhe', 'ola', 'oi', 'bom',
+        'dia', 'boa', 'tarde', 'noite', 'tudo', 'bem', 'obrigado', 'obrigada', 'sobre',
+        'pelo', 'pela', 'pelos', 'pelas', 'ate', 'entre', 'tambem', 'so', 'apenas',
+        'ter', 'tem', 'temos', 'tenho', 'pode', 'podemos', 'fazer', 'faz', 'vai', 'vamos',
+    }
+)
+
+DEFAULT_KNOWLEDGE_SEEDS: list[dict[str, str]] = [
+    {
+        'title': 'Objeção: "Já tenho Instagram e Google Meu Negócio"',
+        'category': 'objecao',
+        'niche_tag': '',
+        'content': (
+            'Quando o cliente diz que já recebe contatos pelo Instagram ou Google Meu Negócio e acha '
+            'que um site não converteria porque as pessoas não têm tempo para ler:\n'
+            '- Concorde 100%: ninguém hoje lê site institucional longo cheio de texto.\n'
+            '- Explique em 1 frase que não propomos um "site textão", mas sim uma página rápida de '
+            'alta conversão (1 tela limpa), pensada para passar credibilidade imediata, tirar as '
+            'dúvidas básicas antes do clique e levar o cliente mais qualificado direto para o WhatsApp.\n'
+            '- Se o cliente já roda tráfego pago, reforce que a página filtra curiosos e evita a '
+            'equipe perder tempo respondendo as mesmas dúvidas o dia todo.'
+        ),
+    },
+    {
+        'title': 'Como funciona nossa Prévia sem Compromisso (Abordagem A)',
+        'category': 'servico',
+        'niche_tag': '',
+        'content': (
+            'Única oferta permitida pela IA antes do transbordo humano:\n'
+            '- Oferecemos montar uma prévia visual sem compromisso mostrando como ficaria a presença '
+            'digital da empresa do cliente, e depois marcamos uma conversa rápida de 5 a 10 minutos '
+            'para apresentar.\n'
+            '- O cliente não paga nada para ver a prévia e não assume compromisso.\n'
+            '- NUNCA prometa enviar vídeo de 30 segundos, PDF, print solto ou link de portfólio '
+            'genérico. Se o lead aceitar a prévia ("pode fazer", "pode mandar", "topo"), transferir '
+            'imediatamente para atendimento humano.'
+        ),
+    },
+    {
+        'title': 'Playbook: Clínicas Odontológicas e Saúde',
+        'category': 'case',
+        'niche_tag': 'Clínica Odontológica',
+        'content': (
+            'Dores comuns em clínicas odontológicas e consultórios:\n'
+            '- Pacientes pesquisam procedimentos específicos no Google (ex.: implante, lente, '
+            'clareamento, aparelho) e caem no WhatsApp sem saber diferenciais da clínica, perguntando '
+            'apenas "qual o valor?".\n'
+            '- Ter uma página própria ligada ao perfil do Google transmite autoridade clínica '
+            '(estrutura, especialidades, corpo clínico e provas sociais) e reduz curiosos de preço.\n'
+            '- Diferencial: página ultrarrápida no celular com botão direto para agendamento no WhatsApp.'
+        ),
+    },
+    {
+        'title': 'Playbook: Escritórios de Advocacia (Ética OAB)',
+        'category': 'case',
+        'niche_tag': 'Advocacia',
+        'content': (
+            'Cuidados e argumentos fortes para advogados e escritórios jurídicos:\n'
+            '- O Provimento da OAB exige sobriedade e caráter informativo (sem mercantilização ou '
+            'promessas agressivas de ganho de causa).\n'
+            '- Uma página institucional sóbria, rápida e bem estruturada no Google reforça autoridade '
+            'técnica, apresenta áreas de atuação com clareza e dá muito mais segurança para quem '
+            'pesquisa o nome do advogado/escritório antes de chamar no WhatsApp.'
+        ),
+    },
+]
+
+
+@dataclass
+class RetrievedChunk:
+    document_id: str
+    title: str
+    category: str
+    niche_tag: str
+    content: str
+    score: float
+    match_mode: str = 'lexical'
+
+    def to_source_dict(self) -> dict[str, object]:
+        return {
+            'document_id': self.document_id,
+            'title': self.title,
+            'category': self.category,
+            'niche_tag': self.niche_tag,
+            'score': round(self.score, 3),
+            'match_mode': self.match_mode,
+        }
+
+
+def normalize_text(text: str) -> str:
+    clean = unicodedata.normalize('NFKD', text or '')
+    clean = ''.join(ch for ch in clean if not unicodedata.combining(ch))
+    return re.sub(r'\s+', ' ', clean.lower()).strip()
+
+
+def _light_stem_pt(word: str) -> str:
+    """Lightweight Portuguese suffix normalization so related terms match reliably."""
+    if len(word) <= 4:
+        return word
+    for suffix in (
+        'amentos', 'imento', 'acoes', 'icoes', 'mente', 'logia', 'logico', 'logica',
+        'istas', 'ismos', 'adores', 'adoras', 'acoes', 'soes', 'eira', 'eiro',
+        'ados', 'adas', 'idos', 'idas', 'ando', 'endo', 'indo',
+        'oes', 'aes', 'ais', 'eis', 'ois', 'ns',
+        'ado', 'ada', 'ido', 'ida', 'ar', 'er', 'ir', 'es', 'os', 'as', 's',
+    ):
+        if word.endswith(suffix) and len(word) - len(suffix) >= 4:
+            return word[: -len(suffix)]
+    return word
+
+
+def extract_keywords(text: str) -> list[str]:
+    norm = normalize_text(text)
+    raw_tokens = re.findall(r'[a-z0-9]{2,}', norm)
+    keywords: set[str] = set()
+    for tok in raw_tokens:
+        if tok in PT_STOPWORDS:
+            continue
+        keywords.add(tok)
+        stem = _light_stem_pt(tok)
+        if len(stem) >= 4:
+            keywords.add(stem)
+    return sorted(keywords)
+
+
+def chunk_text(text: str, *, max_chars: int = 560, overlap: int = 80) -> list[str]:
+    """Split long documents on paragraph/sentence boundaries while keeping short cards intact."""
+    cleaned = re.sub(r'\n{3,}', '\n\n', (text or '').strip())
+    if not cleaned:
+        return []
+    if len(cleaned) <= max_chars:
+        return [cleaned]
+
+    paragraphs = [p.strip() for p in cleaned.split('\n\n') if p.strip()]
+    chunks: list[str] = []
+    current = ''
+
+    for para in paragraphs:
+        if not current:
+            current = para
+        elif len(current) + 2 + len(para) <= max_chars:
+            current = f'{current}\n\n{para}'
+        else:
+            chunks.append(current)
+            tail = current[-overlap:].strip() if overlap > 0 else ''
+            current = f'{tail}\n{para}'.strip() if tail and len(para) < max_chars else para
+
+        # Split oversized single paragraph by sentences/words
+        while len(current) > max_chars:
+            cut = current.rfind('. ', 0, max_chars)
+            if cut < max_chars // 2:
+                cut = current.rfind(' ', 0, max_chars)
+            if cut <= 0:
+                cut = max_chars
+            piece = current[: cut + 1].strip()
+            if piece:
+                chunks.append(piece)
+            rest_start = max(0, cut + 1 - overlap)
+            current = current[rest_start:].strip()
+            if len(current) <= max_chars:
+                break
+
+    if current:
+        chunks.append(current)
+    return chunks
+
+
+def _cosine_similarity(vec_a: list[float], vec_b: list[float]) -> float:
+    if not vec_a or not vec_b or len(vec_a) != len(vec_b):
+        return 0.0
+    dot = 0.0
+    norm_a = 0.0
+    norm_b = 0.0
+    for a, b in zip(vec_a, vec_b):
+        dot += a * b
+        norm_a += a * a
+        norm_b += b * b
+    if norm_a <= 0.0 or norm_b <= 0.0:
+        return 0.0
+    return max(0.0, min(1.0, dot / (math.sqrt(norm_a) * math.sqrt(norm_b))))
+
+
+def _lexical_similarity(query_tokens: set[str], chunk_tokens: set[str]) -> float:
+    if not query_tokens or not chunk_tokens:
+        return 0.0
+    overlap = len(query_tokens & chunk_tokens)
+    if overlap == 0:
+        return 0.0
+    # Recall-oriented F-measure: rewards covering query intent without penalizing rich chunks
+    query_cov = overlap / len(query_tokens)
+    chunk_cov = overlap / max(6, len(chunk_tokens))
+    return min(1.0, 0.75 * query_cov + 0.25 * chunk_cov)
+
+
+def _niche_affinity_adjustment(doc_niche: str, lead_niche: str) -> float:
+    doc_norm = normalize_text(doc_niche)
+    lead_norm = normalize_text(lead_niche)
+    if not doc_norm:
+        # General knowledge applies cleanly to all niches
+        return 0.05
+    if not lead_norm:
+        return 0.0
+
+    if doc_norm in lead_norm or lead_norm in doc_norm:
+        return 0.24
+
+    doc_kw = set(extract_keywords(doc_norm))
+    lead_kw = set(extract_keywords(lead_norm))
+    if doc_kw and lead_kw and (doc_kw & lead_kw):
+        return 0.22
+
+    # Specific playbook for an unrelated niche (e.g. OAB/Advocacia during Dental chat)
+    return -0.25
+
+
+async def embed_texts(
+    texts: list[str],
+    *,
+    provider: str = 'gemini',
+    api_key: str = '',
+) -> tuple[list[list[float]] | None, str]:
+    """Generate semantic embeddings via Gemini or OpenAI, falling back cleanly to lexical mode."""
+    if not texts:
+        return None, 'lexical'
+
+    settings = get_settings()
+    effective_key = (api_key or '').strip() or (
+        settings.gemini_api_key if provider == 'gemini' else settings.openai_api_key
+    )
+    if not effective_key:
+        return None, 'lexical'
+
+    if provider == 'openai':
+        try:
+            client = AsyncOpenAI(api_key=effective_key)
+            resp = await asyncio.wait_for(
+                client.embeddings.create(model='text-embedding-3-small', input=texts),
+                timeout=6.0,
+            )
+            vectors = [list(item.embedding) for item in resp.data]
+            if len(vectors) == len(texts):
+                return vectors, 'openai:text-embedding-3-small'
+        except Exception as exc:
+            logger.warning(
+                'Embedding OpenAI indisponível (%s) — usando fallback lexical.', exc
+            )
+        return None, 'lexical'
+
+    # Gemini embeddings with fast fallback
+    try:
+        client = genai.Client(
+            api_key=effective_key,
+            http_options=genai_types.HttpOptions(
+                timeout=6000,
+                retry_options=genai_types.HttpRetryOptions(attempts=1),
+            ),
+        )
+        for emb_model in ('gemini-embedding-001', 'text-embedding-004'):
+            try:
+                resp = await asyncio.wait_for(
+                    client.aio.models.embed_content(model=emb_model, contents=texts),
+                    timeout=6.0,
+                )
+                embeddings_obj = getattr(resp, 'embeddings', None) or []
+                vectors = [
+                    list(getattr(e, 'values', []) or []) for e in embeddings_obj
+                ]
+                if len(vectors) == len(texts) and all(vectors):
+                    return vectors, f'gemini:{emb_model}'
+            except Exception as inner_exc:
+                logger.debug('Gemini embedding %s falhou: %s', emb_model, inner_exc)
+                continue
+    except Exception as exc:
+        logger.warning(
+            'Embedding Gemini indisponível (%s) — usando fallback lexical.', exc
+        )
+
+    return None, 'lexical'
+
+
+async def index_document_chunks(
+    db: AsyncSession,
+    doc: KnowledgeDocument,
+    *,
+    provider: str = 'gemini',
+    api_key: str = '',
+) -> KnowledgeDocument:
+    """Chunk a document, compute keywords + optional embeddings, and persist chunks."""
+    await db.execute(delete(KnowledgeChunk).where(KnowledgeChunk.document_id == doc.id))
+
+    pieces = chunk_text(doc.content)
+    # Prepend title & niche context into embedding input so retrieval knows document topic
+    embed_inputs = [
+        f'{doc.title} ({doc.niche_tag or "Geral"}): {piece}' for piece in pieces
+    ]
+    vectors, model_used = await embed_texts(
+        embed_inputs, provider=provider, api_key=api_key
+    )
+
+    for idx, piece in enumerate(pieces):
+        kw = extract_keywords(f'{doc.title} {doc.niche_tag} {piece}')
+        vec = vectors[idx] if vectors and idx < len(vectors) else None
+        db.add(
+            KnowledgeChunk(
+                document_id=doc.id,
+                chunk_index=idx,
+                content=piece,
+                embedding=vec,
+                token_set=kw,
+            )
+        )
+
+    doc.chunk_count = len(pieces)
+    doc.embedding_model = model_used
+    await db.flush()
+    return doc
+
+
+async def retrieve_relevant_chunks(
+    db: AsyncSession,
+    *,
+    query: str,
+    niche: str = '',
+    provider: str = 'gemini',
+    api_key: str = '',
+    top_k: int = 3,
+    min_score: float = 0.16,
+) -> list[RetrievedChunk]:
+    """Hybrid RAG retrieval: semantic cosine similarity + Portuguese lexical overlap + niche affinity."""
+    clean_query = (query or '').strip()
+    if not clean_query:
+        return []
+
+    res = await db.execute(
+        select(KnowledgeDocument)
+        .options(selectinload(KnowledgeDocument.chunks))
+        .where(KnowledgeDocument.enabled.is_(True))
+    )
+    docs = list(res.scalars().all())
+    if not docs:
+        return []
+
+    has_semantic_chunks = any(
+        bool(chunk.embedding) for doc in docs for chunk in doc.chunks
+    )
+    query_vec: list[float] | None = None
+    if has_semantic_chunks:
+        enriched_query = f'{niche}: {clean_query}' if niche else clean_query
+        vecs, _ = await embed_texts([enriched_query], provider=provider, api_key=api_key)
+        if vecs:
+            query_vec = vecs[0]
+
+    query_tokens = set(extract_keywords(f'{clean_query} {niche}'))
+    scored: list[RetrievedChunk] = []
+
+    for doc in docs:
+        niche_adj = _niche_affinity_adjustment(doc.niche_tag, niche)
+        for chunk in doc.chunks:
+            chunk_tokens = set(chunk.token_set or extract_keywords(chunk.content))
+            lex = _lexical_similarity(query_tokens, chunk_tokens)
+
+            if (
+                query_vec is not None
+                and chunk.embedding
+                and len(chunk.embedding) == len(query_vec)
+            ):
+                sem = _cosine_similarity(query_vec, chunk.embedding)
+                raw_score = 0.62 * sem + 0.38 * lex
+                mode = 'hybrid'
+            else:
+                raw_score = lex
+                mode = 'lexical'
+
+            # Only apply positive niche boost when there is at least minimal topical match
+            # (or semantic match), avoiding pulling unrelated docs solely because niche matched
+            effective_niche = (
+                niche_adj
+                if niche_adj < 0 or raw_score >= 0.08
+                else niche_adj * 0.25
+            )
+            final_score = max(0.0, min(1.0, raw_score + effective_niche))
+
+            if final_score >= min_score:
+                scored.append(
+                    RetrievedChunk(
+                        document_id=doc.id,
+                        title=doc.title,
+                        category=doc.category,
+                        niche_tag=doc.niche_tag,
+                        content=chunk.content,
+                        score=final_score,
+                        match_mode=mode,
+                    )
+                )
+
+    scored.sort(key=lambda item: item.score, reverse=True)
+
+    # Deduplicate by document_id first so top_k surfaces diverse knowledge entries
+    selected: list[RetrievedChunk] = []
+    seen_docs: set[str] = set()
+    for item in scored:
+        if item.document_id in seen_docs:
+            continue
+        selected.append(item)
+        seen_docs.add(item.document_id)
+        if len(selected) >= top_k:
+            break
+
+    return selected
+
+
+def format_lead_conversation_for_rag(lead: Lead) -> tuple[str, str]:
+    """Convert a real winning lead conversation into a clean, reusable RAG playbook entry."""
+    lines: list[str] = [
+        f'Referência de conversa real bem-sucedida no nicho {lead.niche} ({lead.diagnostic}):',
+        '',
+    ]
+    for msg in sorted(lead.messages, key=lambda m: m.created_at):
+        text = (msg.text or '').strip()
+        if not text:
+            continue
+        # Strip phone numbers to keep knowledge base anonymized
+        text = re.sub(r'\b(?:\+?55\s?)?(?:\(?\d{2}\)?\s?)?\d{4,5}-?\d{4}\b', '[telefone]', text)
+        role_label = (
+            'Cliente'
+            if msg.sender == 'lead'
+            else ('Consultor (Humano)' if msg.sender == 'user' else 'IA SDR')
+        )
+        lines.append(f'{role_label}: {text}')
+
+    title = f'Conversa vencedora · {lead.niche} ({lead.company_name})'
+    return title, '\n'.join(lines)

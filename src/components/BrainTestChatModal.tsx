@@ -250,6 +250,7 @@ export function BrainTestChatModal({
               sender: 'ai',
               text: res.reply_text as string,
               timeLabel: nowLabel(),
+              ragSources: res.rag_sources,
             },
           ]);
         }
@@ -622,6 +623,19 @@ export function BrainTestChatModal({
                       <p className="text-[13.5px] leading-relaxed whitespace-pre-wrap">
                         {msg.text}
                       </p>
+                      {!isLead && msg.ragSources && msg.ragSources.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-1 mt-2 pt-1.5 border-t border-white/[0.06]">
+                          <span className="text-[10px] text-[#8A8985]">RAG:</span>
+                          {msg.ragSources.map((src) => (
+                            <span
+                              key={src.document_id}
+                              className="px-1.5 py-0.5 rounded bg-white/[0.06] text-[10px] font-mono text-[#7BB5E8]"
+                            >
+                              {src.title} ({Math.round(src.score * 100)}%)
+                            </span>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   </div>
                 );

@@ -68,6 +68,7 @@ class BrainTestChatResponse(BaseModel):
     alternative_channel: str | None = None
     provider_used: str
     model_used: str
+    rag_sources: list[dict[str, object]] = Field(default_factory=list)
 
 
 class BrainTestWhatsAppRequest(BaseModel):

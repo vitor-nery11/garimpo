@@ -1,13 +1,14 @@
-# Garimpo (Prospecção B2B Local + IA SDR + WhatsApp)
+# Garimpo (Prospecção B2B Local + IA SDR com RAG + WhatsApp)
 
-Plataforma web minimalista estilo Notion para **prospecção ativa de negócios locais**, qualificação automática com **IA SDR no WhatsApp** (Google Gemini / OpenAI via Evolution API), **esteira de follow-up** e **motor Anti-Ban v2** com atualização em tempo real via **SSE**.
+Plataforma web minimalista estilo Notion para **prospecção ativa de negócios locais**, qualificação automática com **IA SDR no WhatsApp** (Google Gemini / OpenAI via Evolution API) apoiada por **Base de Conhecimento (RAG Híbrido)**, **esteira de follow-up** e **motor Anti-Ban v2** com atualização em tempo real via **SSE**.
 
 ---
 
 ## Funcionalidades
 
-- **Prospecção local com score e auditoria de sites:** extrai empresas via Playwright (Google Maps), Google Places ou Serper, classifica presença digital (*Sem site*, *Só Instagram/site gratuito*, *Site fraco* ou *Possui site*), audita HTTPS/disponibilidade e ranqueia automaticamente do lead mais quente ao mais frio.
+- **Prospecção local com score, auditoria de sites e cancelamento real:** extrai empresas via Playwright (Google Maps), Google Places ou Serper, classifica presença digital (*Sem site*, *Só Instagram/site gratuito*, *Site fraco* ou *Possui site*), audita HTTPS/disponibilidade, permite parar buscas em andamento e ranqueia automaticamente do lead mais quente ao mais frio.
 - **Histórico do Dia e Mapa de Territórios:** acompanhe exatamente quais locais já foram prospectados em cada data (com buscas persistidas no PostgreSQL), evite repetir contatos já abordados ou descartados (blacklist) e controle a saturação por `Cidade × Nicho`.
+- **Base de Conhecimento (RAG Híbrido) por nicho:** cadastre objeções, playbooks, cases e FAQs no **Cérebro da IA** (ou promova conversas reais da aba **Conversas** com o botão **Salvar no RAG**, com anonimização automática de telefones). A cada resposta do lead, o sistema combina embeddings vetoriais + busca lexical com isolamento por nicho, injeta apenas os trechos relevantes e exibe as fontes usadas no simulador (**Testar modelo**).
 - **IA SDR conversacional com debounce adaptativo:** agrupa mensagens picotadas enviadas em sequência antes de responder, conduz abordagem consultiva de fechamento invertido, aciona transbordo com alerta no WhatsApp para leads quentes e conta com simulador integrado no **Cérebro da IA**.
 - **Blindagem Anti-Ban v2 e Workers independentes:** controle separado na barra lateral para **Disparos iniciais** e **Follow-up**, perfis rápidos de cadência (*Aquecimento*, *Seguro*, *Moderado*), espaçamento global mínimo (`45s`), pausa automática de lote (`12–18 min` a cada 7 envios), digitação proporcional (`2,5–12s`), validação de WhatsApp 1-a-1 antes do envio, freio de loop de bot/URA, saída educada em recusa/opt-out, **Circuit Breaker** automático e recuperação em lote da fila de erros (DLQ).
 - **Esteira de Follow-up (D+1):** identifica leads abordados que ficaram sem resposta (ou receberam apenas auto-resposta de bot), gera lembretes com variações rotativas, aplica trava de 7 dias para evitar disparos antigos e permite disparo manual ou automático.
@@ -80,7 +81,7 @@ Acesse `http://localhost:5173`.
 
 ### 5. Conectar o WhatsApp e iniciar os disparos
 1. Abra **Conexões & Alertas**, clique em **Gerar QR Code** e escaneie com o WhatsApp de prospecção.
-2. Em **Cérebro da IA**, escolha um perfil de cadência (recomendado começar em **Aquecimento** ou **Seguro**), revise o prompt e valide no botão **Testar modelo**.
+2. Em **Cérebro da IA**, escolha um perfil de cadência (recomendado começar em **Aquecimento** ou **Seguro**), carregue ou personalize suas fichas na aba **Base de Conhecimento (RAG)** e valide no botão **Testar modelo**.
 3. Em **Prospecção**, busque empresas por cidade/bairro e nicho e envie os melhores leads para a fila.
 4. Na barra lateral, ative separadamente o worker de **Disparos iniciais** e/ou o worker de **Follow-up**.
 
@@ -96,7 +97,7 @@ Acesse `http://localhost:5173`.
 | `npm run test` | Executa a suíte de testes unitários e de componentes no Vitest |
 | `docker compose up -d --build` | Constrói e sobe PostgreSQL, Redis, Evolution API, API FastAPI e Worker |
 | `docker compose logs -f api worker` | Acompanha os logs estruturados da API e dos Workers em tempo real |
-| `cd backend && .venv/bin/pytest -v` | Executa todos os testes automatizados do backend (API, SDR, Follow-up e Anti-Ban) |
+| `cd backend && .venv/bin/pytest -v` | Executa todos os testes automatizados do backend (API, SDR, RAG, Follow-up e Anti-Ban) |
 
 ---
 
@@ -106,18 +107,19 @@ Acesse `http://localhost:5173`.
 garimpo/
 ├── src/                        # Front-end React + TypeScript (Notion Dark UI)
 │   ├── pages/                  # Dashboard, Prospecção, Kanban, Follow-up, Chat, Cérebro e Conexões
-│   ├── components/             # Layout com workers separados, histórico diário, mapas e modais
+│   ├── components/             # Layout com workers separados, histórico diário, Base RAG, mapas e modais
 │   ├── context/ & hooks/       # Estado global, TanStack Query e stream SSE em tempo real
 │   └── services/api.ts         # Cliente HTTP tipado e mapeadores DTO
 ├── backend/
 │   ├── app/
-│   │   ├── api/routes/         # Endpoints REST (dashboard, prospecting, leads, followups, settings, webhooks, events)
+│   │   ├── api/routes/         # Endpoints REST (dashboard, prospecting, leads, followups, knowledge, settings, webhooks, events)
 │   │   ├── services/
 │   │   │   ├── prospecting/    # Scraping, normalização, auditoria de sites, score e cobertura territorial
-│   │   │   └── sdr/            # Prompting, guardas anti-ban (URA, loop de bot, recusa/opt-out) e fallback LLM
+│   │   │   ├── sdr/            # Prompting com RAG, guardas anti-ban (URA, loop de bot, recusa/opt-out) e fallback LLM
+│   │   │   └── rag_service.py  # Chunking, embeddings Gemini/OpenAI, busca híbrida e isolamento por nicho
 │   │   └── worker/             # Loops independentes (disparos iniciais, follow-up e debounce IA) + reconciliador
 │   ├── alembic/                # Migrações versionadas do PostgreSQL
-│   └── tests/                  # Suíte Pytest completa (24 testes cobrindo todo o pipeline)
+│   └── tests/                  # Suíte Pytest completa (25 testes cobrindo todo o pipeline)
 ├── docker-compose.yml          # Orquestração local completa (Postgres, Redis, Evolution, API e Worker)
 └── .github/workflows/ci.yml    # Pipeline de CI (Pytest + Vitest + TypeScript/Vite build)
 ```

@@ -1,4 +1,5 @@
 import asyncio
+from collections.abc import Sequence
 import json
 import logging
 
@@ -8,6 +9,7 @@ from openai import AsyncOpenAI
 
 from app.core.config import get_settings
 from app.models.lead import BrainSettings, Lead, Message
+from app.services.rag_service import RetrievedChunk
 from app.services.sdr.guards import (
     AiDecision,
     HANDOFF_TOOL_SCHEMA,
@@ -35,6 +37,7 @@ class AiSdrService:
         brain: BrainSettings,
         provider: str,
         api_key: str,
+        retrieved_chunks: Sequence[RetrievedChunk] | None = None,
     ) -> AiDecision:
         # 1. Hard opt-out or polite rejection ("já temos empresa responsável / não temos interesse")
         #    NEVER insist after a polite refusal — prevents WhatsApp spam reports!
@@ -84,27 +87,37 @@ class AiSdrService:
             settings.gemini_api_key if provider == 'gemini' else settings.openai_api_key
         )
 
+        rag_sources = [c.to_source_dict() for c in (retrieved_chunks or [])]
+
         # Fallback rule-based trigger detection when API key is absent (dev/offline mode)
         if not effective_key:
-            return self._offline_heuristic(lead=lead, history=history, brain=brain)
+            decision = self._offline_heuristic(lead=lead, history=history, brain=brain)
+            decision.rag_sources = rag_sources
+            return decision
 
-        system_prompt = build_system_prompt(lead, brain)
+        system_prompt = build_system_prompt(
+            lead, brain, retrieved_chunks=retrieved_chunks
+        )
 
         if provider == 'gemini':
-            return await self._call_gemini(
+            decision = await self._call_gemini(
                 api_key=effective_key,
                 model=settings.gemini_model,
                 fallback_model=settings.gemini_fallback_model,
                 system_prompt=system_prompt,
                 history=history,
             )
+            decision.rag_sources = rag_sources
+            return decision
 
-        return await self._call_openai(
+        decision = await self._call_openai(
             api_key=effective_key,
             model=settings.openai_model,
             system_prompt=system_prompt,
             history=history,
         )
+        decision.rag_sources = rag_sources
+        return decision
 
     async def _call_openai(
         self,

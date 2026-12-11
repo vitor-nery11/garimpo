@@ -1,10 +1,17 @@
+from typing import Sequence
+
 from google.genai import types as genai_types
 
 from app.models.lead import BrainSettings, Lead, Message
+from app.services.rag_service import RetrievedChunk
 from app.services.sdr.guards import merge_conversation_turns
 
 
-def build_system_prompt(lead: Lead, brain: BrainSettings) -> str:
+def build_system_prompt(
+    lead: Lead,
+    brain: BrainSettings,
+    retrieved_chunks: Sequence[RetrievedChunk] | None = None,
+) -> str:
     if lead.rating is not None and lead.rating >= 4.5 and (lead.reviews_count or 0) >= 8:
         rating_line = (
             f'- Avaliação no Google: {lead.rating:.1f} estrelas ({lead.reviews_count} avaliações)\n'
@@ -13,6 +20,23 @@ def build_system_prompt(lead: Lead, brain: BrainSettings) -> str:
         rating_line = (
             '- Avaliação no Google: Sem volume relevante de avaliações '
             '(NUNCA elogie nota, estrelas ou "ótima reputação no Google"!)\n'
+        )
+
+    rag_block = ''
+    if retrieved_chunks:
+        formatted_items = []
+        for idx, chunk in enumerate(retrieved_chunks, start=1):
+            niche_label = chunk.niche_tag or 'Geral'
+            formatted_items.append(
+                f'[{idx}] {chunk.title} ({chunk.category} · {niche_label}):\n{chunk.content}'
+            )
+        rag_block = (
+            '\nBASE DE CONHECIMENTO RECUPERADA (RAG — FONTE VERDADEIRA):\n'
+            + '\n\n'.join(formatted_items)
+            + '\n\n'
+            'INSTRUÇÃO SOBRE A BASE DE CONHECIMENTO:\n'
+            '- Use os trechos acima como referência real para responder objeções e adaptar argumentos ao nicho.\n'
+            '- NUNCA mencione "base de conhecimento", "documento" ou "RAG" ao cliente, nem copie o texto literalmente; adapte de forma natural em no máximo 2–3 frases curtas.\n'
         )
 
     return (
@@ -25,7 +49,8 @@ def build_system_prompt(lead: Lead, brain: BrainSettings) -> str:
         f'- Nicho: {lead.niche}\n'
         f'- Cidade: {lead.city} ({lead.neighborhood})\n'
         f'- Diagnóstico do Site: {lead.diagnostic}\n'
-        f'{rating_line}\n'
+        f'{rating_line}'
+        f'{rag_block}\n'
         'MÉTODO DE CONDUÇÃO — FECHAMENTO INVERTIDO:\n'
         '- NUNCA empurre venda, nunca faça pitch genérico nem liste benefícios sem o lead pedir.\n'
         '- NUNCA repita a mesma pergunta nem a mesma abertura que você já mandou no histórico. '
