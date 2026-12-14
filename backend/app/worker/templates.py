@@ -38,6 +38,16 @@ ORG_KEYWORDS = (
     'padaria',
     'cafeteria',
     'firma',
+    'oral',
+    'dental',
+    'dentario',
+    'dentário',
+    'sorriso',
+    'estética',
+    'estetica',
+    'saúde',
+    'saude',
+    'clinic',
 )
 
 MASCULINE_PREFIXES = (
@@ -159,7 +169,7 @@ def clean_company_name(company_name: str, city: str = '') -> str:
     return _normalize_caps(name)
 
 
-def is_personal_professional_name(name: str) -> bool:
+def is_personal_professional_name(name: str, city: str = '') -> bool:
     """Detect solo practitioners (e.g. 'Dr. João Penna', 'Julian Andrade | Advocacia', 'Caliana Portugal - Advocacia')."""
     raw = (name or '').strip()
     low = raw.lower()
@@ -171,14 +181,17 @@ def is_personal_professional_name(name: str) -> bool:
         return True
 
     # Check the primary head before '|' or '-' (e.g. "Julian Andrade | Advocacia Previdenciária")
-    cleaned_head = clean_company_name(raw)
+    cleaned_head = clean_company_name(raw, city)
     head_low = cleaned_head.lower()
     words = [w for w in cleaned_head.split() if w]
+    has_org_word = any(k in head_low for k in ORG_KEYWORDS) or any(
+        w.lower() == 'clin' or w.lower().endswith('clin') for w in words
+    )
     if (
         2 <= len(words) <= 3
         and '&' not in cleaned_head
         and ' e ' not in f' {head_low} '
-        and not any(k in head_low for k in ORG_KEYWORDS)
+        and not has_org_word
         and not any(w.isupper() and len(w) >= 2 for w in words)
     ):
         # Likely a person's full name (e.g. "Julian Andrade", "Renata Mendonça", "Caliana Portugal")
@@ -214,7 +227,7 @@ def render_first_message(template_text: str, lead: Lead) -> str:
     short_city = clean_city_name(lead.city)
     short_name = clean_company_name(lead.company_name, short_city)
     art = article_for_company(short_name)
-    is_solo = is_personal_professional_name(lead.company_name)
+    is_solo = is_personal_professional_name(lead.company_name, short_city)
 
     text = (
         template_text.replace('{nome_empresa}', short_name)
@@ -249,7 +262,7 @@ def choose_first_message(
         and lead.rating >= 4.5
         and (lead.reviews_count or 0) >= 8
     )
-    is_solo = is_personal_professional_name(lead.company_name)
+    is_solo = is_personal_professional_name(lead.company_name, short_city)
     art = article_for_company(short_name)
     prep_de = 'de' if is_solo else ('do' if art == 'o' else 'da')
     niche_natural = (lead.niche or '').strip().lower() or 'serviços locais'
@@ -308,7 +321,7 @@ def choose_first_message(
                     f'já chega pronto pra agendar ou costuma mandar muitas dúvidas básicas antes?'
                 ),
                 (
-                    f'Olá, {short_name}! Vi seu cadastro no Google Maps aqui em {short_city} usando '
+                    f'Olá, {short_name}! Vi seu perfil no Google Maps aqui em {short_city} usando '
                     f'apenas rede social no lugar de site próprio. Você já chegou a pensar em ter uma página '
                     f'rápida ligada ao Google para filtrar curiosos antes do WhatsApp?'
                 ),
@@ -373,7 +386,7 @@ def choose_first_message(
                 f'{greeting} Encontrei seu perfil aqui em {short_city} no Google e notei que ainda está sem site oficial vinculado. Hoje a maioria dos clientes chega por indicação mesmo?',
                 f'{greeting} Vi seu perfil no Google Maps aqui em {short_city} e notei que ainda está sem site próprio vinculado. Pergunta rápida sem compromisso: hoje você tem interesse em atrair mais contatos vindos do Google ou a agenda já está no limite?',
                 f'Oi, {short_name}! Pesquisando {niche_natural} em {short_city} encontrei seu perfil no Google, mas sem link de site próprio. Quem te acha pelo Google hoje já chama pronto pra agendar ou costuma chegar cheio de dúvidas?',
-                f'Olá, {short_name}, tudo certo? Vi seu cadastro no Google Maps em {short_city} sem página oficial conectada. Hoje sua captação de novos clientes depende mais de indicação e redes sociais?',
+                f'Olá, {short_name}, tudo certo? Vi seu perfil no Google Maps em {short_city} sem página oficial conectada. Hoje sua captação de novos clientes depende mais de indicação e redes sociais?',
                 f'Oi, {short_name}! Tudo bem? Notei no Google aqui de {short_city} que seu perfil ainda não tem um site oficial ligado a ele. Você já pensou em estruturar uma página rápida focada em trazer contatos direto pro WhatsApp?',
             ]
             if is_solo

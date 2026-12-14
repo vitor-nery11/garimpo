@@ -2408,7 +2408,32 @@ async def test_rag_knowledge_base_crud_retrieval_niche_isolation_and_brain_simul
             detect_ivr_commercial_option,
             is_away_or_wait_auto_reply,
         )
-        from app.worker.templates import choose_first_message, clean_company_name
+        from app.worker.templates import (
+            choose_first_message,
+            clean_company_name,
+            is_personal_professional_name,
+        )
+
+        # 6d. Clinic brands like "Oral Clin" / "Norteclin Ilhéus" must NOT be flagged as solo humans
+        assert is_personal_professional_name('Oral Clin', 'Ilhéus, BA') is False
+        assert is_personal_professional_name('Norteclin Ilhéus', 'Ilhéus, BA') is False
+        assert (
+            is_personal_professional_name('Dra. Nilla Cavalcanti', 'Ilhéus, BA')
+            is True
+        )
+
+        lead_oral_clin = Lead(
+            id='oc-1',
+            company_name='Oral Clin',
+            niche='Clínica Odontológica',
+            city='Ilhéus, BA',
+            phone='5573981846587',
+            diagnostic='so_instagram',
+        )
+        msg_oc = choose_first_message(lead_oral_clin, [], 4)
+        assert 'seu cadastro' not in msg_oc
+        assert 'encontrei a oral clin' in msg_oc.lower()
+        assert 'olá, oral clin!' not in msg_oc.lower()
 
         # 6a. OralFace & Werner lunch away auto-replies are silenced
         oralface_hist = [
