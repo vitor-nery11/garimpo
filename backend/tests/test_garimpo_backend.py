@@ -3041,10 +3041,17 @@ async def test_stalled_conversation_followup_priority_deadend_bot_and_year_end_s
         ]
         joined = ' '.join(msgs_for_niche).lower()
         assert 'vídeo de 1 minuto' not in joined
+        assert 'sem site oficial' not in joined
+        assert all('vitor' in m.lower() and 'virtus solutions' in m.lower() for m in msgs_for_niche)
         assert any(k in joined for k in keywords)
         if 'advoc' in niche_name.lower():
             assert 'mais clientes' not in joined
             assert 'mais pedidos' not in joined
+
+    assert 'Horário local agora:' in sys_prompt
+    assert 'preenchimentos genéricos vazios' in sys_prompt
+    assert 'NUNCA termine com pergunta fraca como "Faz sentido?"' in sys_prompt
+    assert 'sabia onde buscar' in sys_prompt
 
     odonto_site_msg = choose_first_message(
         Lead(

@@ -10,29 +10,29 @@ from app.models.lead import BrainSettings, ConnectionSettings
 DEFAULT_TEMPLATES = [
     {
         'id': 'tpl-1',
-        'label': 'Variação 1 — Diagnóstico Google Maps',
+        'label': 'Variação 1 — Diagnóstico com Identificação e Tom Neutro',
         'content': (
-            'Olá! Tudo bem? Vi a {nome_empresa} aqui em {cidade} e notei a avaliação muito boa '
-            'de vocês no Google, mas sem site oficial ligado ao perfil. Hoje a maioria dos clientes '
-            'chega por indicação e redes sociais mesmo?'
+            'Olá! Tudo bem? Aqui é o Vitor, da Virtus Solutions. Vi a {nome_empresa} aqui em {cidade} '
+            'no Google e notei que o atendimento vai direto pro WhatsApp/Instagram. Hoje vocês já usam '
+            'agendamento automático ou tiram dúvidas e marcam manualmente?'
         ),
     },
     {
         'id': 'tpl-2',
-        'label': 'Variação 2 — Espelho Instagram / Site Gratuito',
+        'label': 'Variação 2 — Atendimento & Dúvidas no WhatsApp',
         'content': (
-            'Oi, pessoal da {nome_empresa}! Estava olhando opções de {nicho} em {cidade} no Google '
-            'e vi que o perfil de vocês direciona para Instagram/link externo. Vocês sentem que '
-            'perdem parte de quem busca direto no Google ou hoje já conseguem captar esse público?'
+            'Oi, pessoal da {nome_empresa}! Aqui é o Vitor, da Virtus Solutions. Estava olhando opções de '
+            '{nicho} em {cidade} no Google e vi o perfil de vocês. Hoje quem chama aí já agenda direto '
+            'ou a equipe gasta bastante tempo respondendo dúvidas básicas?'
         ),
     },
     {
         'id': 'tpl-3',
-        'label': 'Variação 3 — Recuo Sem Pressão',
+        'label': 'Variação 3 — Faltas e Horários Fora do Expediente',
         'content': (
-            'Olá, equipe da {nome_empresa}! Vi o trabalho de vocês em {cidade} — nota excelente '
-            'no Maps. Pergunta rápida sem compromisso: hoje vocês têm interesse em atrair mais '
-            'pedidos vindos do Google ou a agenda de vocês já está no limite?'
+            'Olá, equipe da {nome_empresa}! Aqui é o Vitor, da Virtus Solutions. Vi o trabalho de vocês '
+            'em {cidade}. Pergunta rápida: hoje quando alguém chama à noite ou falta sem avisar, como '
+            'vocês lidam com isso na agenda?'
         ),
     },
 ]
@@ -66,12 +66,12 @@ async def get_or_create_brain_settings(db: AsyncSession) -> BrainSettings:
         brain = BrainSettings(
             id=1,
             persona_prompt=(
-                'Você é um consultor da Virtus Solutions, empresa de desenvolvimento de software '
-                'especializada em sistemas sob medida, sites de alta conversão, inteligência artificial '
-                'e automações, usando a técnica de Fechamento Invertido no WhatsApp. Nunca empurre venda '
-                'nem faça pitch longo: conduza com perguntas curtas (máx. 3 linhas) para que o próprio '
-                'gestor verbalize a dor e conclua que faz sentido avançar. Se sentir resistência, tire '
-                'a pressão com calma (recuo tático) em vez de insistir.'
+                'Você é o Vitor, consultor da Virtus Solutions (desenvolvimento de software, sistemas sob medida, '
+                'sites de alta conversão, IA e automações), conduzindo atendimentos no WhatsApp pelo método de '
+                'Fechamento Invertido. Nunca empurre venda, nunca use preenchimentos genéricos ("Entendo, que ótimo") '
+                'e nunca prescreva solução antes de aprofundar a dor real (ex.: se citar dúvidas repetitivas, '
+                'aprofunde quais são antes de propor automação/página). Qualifique com leveza (quem decide, porte, '
+                'cobertura à noite) e feche sempre com escolha concreta A ou B, jamais com "Faz sentido?".'
             ),
             problem_solved=(
                 'Ajudamos negócios locais e empresas de serviços a vender mais e ganhar eficiência '
@@ -107,7 +107,8 @@ async def get_or_create_brain_settings(db: AsyncSession) -> BrainSettings:
             handoff_triggers=(
                 'preço, valor, quanto custa, orçamento, proposta, reunião, ligar, '
                 'falar com alguém, como funciona o pagamento, prazo de entrega, '
-                'pode fazer, pode montar, pode preparar, faz a prévia, quero ver a prévia, topo sim'
+                'pode fazer, pode montar, pode preparar, pode mandar, me manda hoje, '
+                'prefiro amanhã, faz a prévia, quero ver a prévia, topo sim'
             ),
             templates=DEFAULT_TEMPLATES,
             allowed_start_time='08:30',

@@ -47,7 +47,7 @@ export function renderOpeningMessage(
 ): string {
   const firstTemplate =
     brain.templates[0]?.content ||
-    'Olá! Vi a {nome_empresa} em {cidade} e notei que vocês atuam com {nicho}. Podemos conversar?';
+    'Olá! Tudo bem? Aqui é o Vitor, da Virtus Solutions. Vi a {nome_empresa} em {cidade} no Google e notei que o atendimento de {nicho} vai direto pro WhatsApp/Instagram. Hoje vocês já usam agendamento automático ou tiram dúvidas e marcam manualmente?';
   return firstTemplate
     .replaceAll('{nome_empresa}', companyName)
     .replaceAll('{cidade}', city)

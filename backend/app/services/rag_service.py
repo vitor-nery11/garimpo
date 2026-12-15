@@ -131,13 +131,13 @@ DEFAULT_KNOWLEDGE_SEEDS: list[dict[str, str]] = [
         'category': 'servico',
         'niche_tag': '',
         'content': (
-            'Única oferta permitida pela IA antes do transbordo humano:\n'
-            '- Oferecemos montar uma prévia visual sem compromisso mostrando como ficaria a presença '
-            'digital da empresa do cliente, e depois marcamos uma conversa rápida de 5 a 10 minutos '
-            'para apresentar.\n'
+            'Única oferta permitida pela IA antes do transbordo humano (fechamento com escolha concreta):\n'
+            '- Ofereça montar uma prévia visual sem compromisso da solução alinhada à dor que o lead confirmou, '
+            'usando escolha concreta A ou B no final em vez de "Faz sentido?" (ex.: "Te mando um rascunho da '
+            'prévia aqui mesmo hoje, ou prefere marcar 10 min amanhã pra eu te mostrar funcionando?").\n'
             '- O cliente não paga nada para ver a prévia e não assume compromisso.\n'
-            '- NUNCA prometa enviar vídeo de 30 segundos, PDF, print solto ou link de portfólio '
-            'genérico. Se o lead aceitar a prévia ("pode fazer", "pode mandar", "topo"), transferir '
+            '- NUNCA diga que um vídeo ou rascunho já está pronto se não estiver, nem prometa envio de vídeo/PDF. '
+            'Se o lead aceitar a prévia ou escolher uma das opções ("pode mandar", "prefiro amanhã"), transferir '
             'imediatamente para atendimento humano.'
         ),
     },
@@ -146,13 +146,14 @@ DEFAULT_KNOWLEDGE_SEEDS: list[dict[str, str]] = [
         'category': 'case',
         'niche_tag': 'Clínica Odontológica',
         'content': (
-            'Dores comuns em clínicas odontológicas e consultórios:\n'
-            '- Pacientes pesquisam procedimentos específicos no Google (ex.: implante, lente, '
-            'clareamento, aparelho) e caem no WhatsApp sem saber diferenciais da clínica, perguntando '
-            'apenas "qual o valor?".\n'
-            '- Ter uma página própria ligada ao perfil do Google transmite autoridade clínica '
-            '(estrutura, especialidades, corpo clínico e provas sociais) e reduz curiosos de preço.\n'
-            '- Diferencial: página ultrarrápida no celular com botão direto para agendamento no WhatsApp.'
+            'Dores reais em clínicas odontológicas e consultórios (aprofundar antes de prescrever solução):\n'
+            '- Dor de dúvidas repetitivas ("precisamos tirar dúvidas"): pergunte qual dúvida mais aparece '
+            '(preço, convênio ou detalhes de implante/lente/aparelho) e conecte página clara com diferenciais + '
+            'triagem/respostas automáticas no WhatsApp para filtrar curiosos.\n'
+            '- Dor de faltas e agenda manual ("tem horário amanhã?", buracos na agenda): conecte agendamento '
+            'online com confirmação e lembrete automático um dia antes no WhatsApp.\n'
+            '- Qualificação importante: entender com quem falamos (dono/dentista ou recepção), quantos '
+            'profissionais atendem e quem responde mensagens à noite/fora do horário.'
         ),
     },
     {

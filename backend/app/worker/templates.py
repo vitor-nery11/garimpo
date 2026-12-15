@@ -256,6 +256,9 @@ def render_first_message(template_text: str, lead: Lead) -> str:
     return text
 
 
+DEFAULT_SENDER_INTRO = 'Aqui é o Vitor, da Virtus Solutions.'
+
+
 def _niche_pain_variations(
     *,
     niche_low: str,
@@ -267,47 +270,48 @@ def _niche_pain_variations(
     diagnostic: str,
     is_solo: bool,
 ) -> list[str] | None:
-    """Return pain-driven anti-ban opening variations for specialized test niches (no false video/draft claims)."""
-    no_site_hint = (
-        'usando apenas Instagram/link externo'
+    """Return pain-driven anti-ban opening variations for specialized test niches with sender intro and soft framing."""
+    channel_hint = (
+        'pelo Instagram/link do perfil'
         if diagnostic == 'so_instagram'
-        else 'sem site próprio vinculado'
+        else 'direto pelo WhatsApp do perfil'
     )
 
     if any(k in niche_low for k in ('odonto', 'dent', 'ortodon', 'implant')):
         if is_solo:
             variations = [
                 (
-                    f'Oi, {short_name}! Trabalho com automação para consultórios e fiquei com uma dúvida '
-                    f'rápida: hoje, de cada 10 pacientes agendados pelo WhatsApp, muitos costumam faltar sem avisar?'
+                    f'Oi, {short_name}! {DEFAULT_SENDER_INTRO} Trabalho com automação e páginas para '
+                    f'consultórios e fiquei com uma dúvida rápida: hoje, dos pacientes agendados pelo WhatsApp, '
+                    f'costuma ter muita falta sem avisar?'
                 ),
                 (
-                    f'Olá, {short_name}! Vi seu perfil aqui em {short_city} no Google ({no_site_hint}) e '
-                    f'notei que pra marcar consulta hoje é só chamando no WhatsApp. Você já pensou em ter '
-                    f'agendamento online com confirmação e lembrete automático?'
+                    f'Olá, {short_name}! {DEFAULT_SENDER_INTRO} Vi seu perfil em {short_city} no Google e '
+                    f'notei que hoje o contato vai {channel_hint}. Pra marcar consulta por aí, já usam '
+                    f'agendamento com lembrete automático ou ainda é tudo manual?'
                 ),
                 (
-                    f'Oi, {short_name}! Pesquisando {niche_natural} em {short_city} encontrei seu perfil '
-                    f'no Google ({no_site_hint}). Hoje quem busca consulta aí consegue ver horários fácil '
-                    f'ou você perde tempo respondendo "tem horário amanhã?" no WhatsApp?'
+                    f'Oi, {short_name}! {DEFAULT_SENDER_INTRO} Pesquisando {niche_natural} em {short_city} '
+                    f'encontrei seu perfil no Google. Hoje quem chama aí já vai direto pro agendamento '
+                    f'ou você perde muito tempo tirando dúvidas básicas e respondendo "tem horário amanhã?"?'
                 ),
             ]
         else:
             variations = [
                 (
-                    f'Oi, pessoal {prep_de} {short_name}! Trabalho com automação para consultórios e fiquei '
-                    f'com uma dúvida rápida: hoje, de cada 10 pacientes agendados pelo WhatsApp, muitos '
-                    f'costumam faltar sem avisar?'
+                    f'Oi, pessoal {prep_de} {short_name}! {DEFAULT_SENDER_INTRO} Trabalho com automação e '
+                    f'páginas para consultórios e fiquei com uma dúvida rápida: hoje, dos pacientes agendados '
+                    f'pelo WhatsApp, costuma ter muita falta sem avisar?'
                 ),
                 (
-                    f'Olá! Vi {art} {short_name} aqui em {short_city} no Google ({no_site_hint}) e notei '
-                    f'que pra marcar consulta hoje é só chamando no WhatsApp. Já pensaram em ter agendamento '
-                    f'online com confirmação e lembrete automático?'
+                    f'Olá! {DEFAULT_SENDER_INTRO} Vi {art} {short_name} aqui em {short_city} no Google e '
+                    f'notei que o contato vai {channel_hint}. Pra marcar consulta aí hoje, já usam '
+                    f'agendamento com lembrete automático ou ainda fica tudo manual na recepção?'
                 ),
                 (
-                    f'Oi, pessoal {prep_de} {short_name}! No Google aqui em {short_city} encontrei {art} '
-                    f'{short_name} ({no_site_hint}). Hoje quem busca consulta aí consegue ver horários '
-                    f'disponíveis fácil ou a equipe perde tempo respondendo "tem horário amanhã?" no WhatsApp?'
+                    f'Oi, pessoal {prep_de} {short_name}! {DEFAULT_SENDER_INTRO} No Google aqui de '
+                    f'{short_city} encontrei {art} {short_name}. Hoje quem chama vocês já agenda direto '
+                    f'ou a equipe perde tempo respondendo dúvidas repetidas e "tem horário amanhã?" no WhatsApp?'
                 ),
             ]
         return variations
@@ -316,36 +320,36 @@ def _niche_pain_variations(
         if is_solo:
             variations = [
                 (
-                    f'Olá, {short_name}! Tudo bem? Uma pergunta rápida: quando alguém pesquisa o seu nome '
-                    f'no Google antes de entrar em contato, o que encontra hoje?'
+                    f'Olá, {short_name}! Tudo bem? {DEFAULT_SENDER_INTRO} Uma pergunta rápida: quando '
+                    f'alguém pesquisa o seu nome no Google antes de entrar em contato, o que encontra hoje?'
                 ),
                 (
-                    f'Olá, {short_name}! Pesquisando {niche_natural} em {short_city} vi seu perfil no Google '
-                    f'({no_site_hint}), sem uma página própria apresentando áreas de atuação e contato '
-                    f'institucional. Você mantém só o perfil do Google mesmo ou já pensou em uma página sóbria?'
+                    f'Olá, {short_name}! {DEFAULT_SENDER_INTRO} Pesquisando {niche_natural} em {short_city} '
+                    f'vi seu perfil no Google (atendimento {channel_hint}). Você prefere manter só esse canal '
+                    f'mesmo ou já pensou em ter uma página institucional sóbria com suas áreas de atuação?'
                 ),
                 (
-                    f'Oi, {short_name}! Trabalho com páginas institucionais para escritórios, sempre em tom '
-                    f'informativo seguindo as normas da OAB e com revisão final do próprio profissional. '
-                    f'Hoje quem procura seu nome no Google já encontra suas áreas de atuação com clareza?'
+                    f'Oi, {short_name}! {DEFAULT_SENDER_INTRO} Desenvolvo páginas institucionais para '
+                    f'escritórios em tom informativo (normas da OAB, com revisão final sua). Hoje quem '
+                    f'procura seu nome no Google já encontra suas áreas de atuação com clareza?'
                 ),
             ]
         else:
             variations = [
                 (
-                    f'Olá, tudo bem? Vi {art} {short_name} em {short_city} no Google ({no_site_hint}). '
-                    f'Uma pergunta rápida: quando alguém pesquisa o escritório antes de entrar em contato, '
-                    f'o que encontra hoje?'
+                    f'Olá, tudo bem? {DEFAULT_SENDER_INTRO} Vi {art} {short_name} em {short_city} no Google '
+                    f'(contato {channel_hint}). Uma pergunta rápida: quando alguém pesquisa o escritório '
+                    f'antes de entrar em contato, o que encontra hoje?'
                 ),
                 (
-                    f'Olá, pessoal {prep_de} {short_name}! Pesquisando {niche_natural} em {short_city} vi o '
-                    f'perfil no Google ({no_site_hint}), sem uma página própria apresentando áreas de atuação '
-                    f'e contato institucional. Vocês mantêm só o perfil atual ou já pensaram em ter uma página sóbria?'
+                    f'Olá, pessoal {prep_de} {short_name}! {DEFAULT_SENDER_INTRO} Pesquisando {niche_natural} '
+                    f'em {short_city} vi o perfil no Google. Vocês mantêm o atendimento só pelo canal atual '
+                    f'ou já pensaram em uma página sóbria apresentando áreas de atuação e contato institucional?'
                 ),
                 (
-                    f'Oi, pessoal {prep_de} {short_name}! Trabalho com páginas institucionais para escritórios, '
-                    f'sempre em tom informativo seguindo as normas da OAB e com revisão final da própria equipe. '
-                    f'Hoje quem procura {art} {short_name} no Google já encontra suas áreas de atuação com clareza?'
+                    f'Oi, pessoal {prep_de} {short_name}! {DEFAULT_SENDER_INTRO} Desenvolvo páginas '
+                    f'institucionais para escritórios em tom informativo (normas da OAB, com revisão final da '
+                    f'equipe). Hoje quem procura {art} {short_name} no Google já encontra suas áreas de atuação com clareza?'
                 ),
             ]
         return variations
@@ -353,13 +357,14 @@ def _niche_pain_variations(
     if any(k in niche_low for k in ('contab', 'contábil', 'contador')):
         variations = [
             (
-                f'Olá! Pesquisando {niche_natural} em {short_city} vi o perfil {prep_de} {short_name} '
-                f'no Google ({no_site_hint}), sem uma página detalhando serviços como abertura de empresa, '
-                f'impostos e folha. Hoje quem pesquisa vocês antes de fechar encontra essas informações fácil?'
+                f'Olá! {DEFAULT_SENDER_INTRO} Pesquisando {niche_natural} em {short_city} vi o perfil '
+                f'{prep_de} {short_name} no Google (contato {channel_hint}). Hoje quem pesquisa vocês '
+                f'antes de fechar encontra fácil os serviços de abertura, impostos e folha?'
             ),
             (
-                f'Oi, tudo bem? Uma pergunta rápida para {art} {short_name}: quando uma empresa de '
-                f'{short_city} pesquisa o escritório no Google antes de chamar no WhatsApp, o que ela encontra hoje?'
+                f'Oi, tudo bem? {DEFAULT_SENDER_INTRO} Uma pergunta rápida para {art} {short_name}: quando '
+                f'uma empresa de {short_city} pesquisa o escritório no Google antes de chamar no WhatsApp, '
+                f'o que ela encontra hoje?'
             ),
         ]
         return [_adapt_to_singular(v) if is_solo else v for v in variations]
@@ -367,18 +372,18 @@ def _niche_pain_variations(
     if any(k in niche_low for k in ('estet', 'estét', 'salao', 'salão', 'barbear')):
         variations = [
             (
-                f'Oi! Vi o perfil {prep_de} {short_name} em {short_city} ({no_site_hint}). '
-                f'Uma curiosidade: quando alguém chama à noite ou no domingo pra marcar horário, '
-                f'vocês conseguem responder na hora ou acaba ficando pro outro dia?'
+                f'Oi! {DEFAULT_SENDER_INTRO} Vi o perfil {prep_de} {short_name} em {short_city} no Google '
+                f'({channel_hint}). Uma curiosidade: quando alguém chama à noite ou no domingo pra marcar '
+                f'horário, vocês conseguem responder na hora ou acaba ficando pro outro dia?'
             ),
             (
-                f'Olá! Estava vendo opções de {niche_natural} em {short_city} no Google e encontrei '
-                f'{art} {short_name}. Hoje os horários são marcados todos manualmente no WhatsApp '
-                f'ou já usam algum sistema com confirmação automática?'
+                f'Olá! {DEFAULT_SENDER_INTRO} Estava vendo opções de {niche_natural} em {short_city} no '
+                f'Google e encontrei {art} {short_name}. Hoje os horários são marcados todos manualmente '
+                f'no WhatsApp ou já usam algum sistema com confirmação automática?'
             ),
             (
-                f'Oi, tudo bem? Aqui é da Virtus Solutions. Vi {art} {short_name} aqui em {short_city} '
-                f'({no_site_hint}). Vocês costumam ter muita falta ou buraco na agenda de última hora?'
+                f'Oi, tudo bem? {DEFAULT_SENDER_INTRO} Vi {art} {short_name} aqui em {short_city} no Google. '
+                f'Vocês costumam ter muita falta ou buraco na agenda de última hora quando marcam pelo WhatsApp?'
             ),
         ]
         return [_adapt_to_singular(v) if is_solo else v for v in variations]
@@ -386,19 +391,19 @@ def _niche_pain_variations(
     if any(k in niche_low for k in ('psicolog', 'psicólog', 'nutricion', 'fisioterap')):
         variations = [
             (
-                f'Oi, {short_name}! Tudo bem? Uma pergunta sincera de quem cria automações para '
-                f'consultórios: você ainda gasta muito tempo por dia respondendo WhatsApp para marcar, '
-                f'remarcar e confirmar atendimento?'
+                f'Oi, {short_name}! Tudo bem? {DEFAULT_SENDER_INTRO} Uma pergunta sincera de quem cria '
+                f'automações para consultórios: você ainda gasta muito tempo por dia respondendo WhatsApp '
+                f'para marcar, remarcar e confirmar atendimento?'
             ),
             (
-                f'Olá, {short_name}! Pesquisando {niche_natural} em {short_city} vi seu perfil no Google '
-                f'({no_site_hint}). Hoje os pacientes já encontram seus serviços e horários com clareza '
-                f'antes de chamar no WhatsApp ou chegam só perguntando como funciona?'
+                f'Olá, {short_name}! {DEFAULT_SENDER_INTRO} Pesquisando {niche_natural} em {short_city} '
+                f'vi seu perfil no Google ({channel_hint}). Hoje os pacientes já encontram seus serviços '
+                f'com clareza antes de chamar no WhatsApp ou chegam só perguntando como funciona?'
             ),
             (
-                f'Oi, {short_name}, tudo certo? Trabalho com páginas e agendamento automático no WhatsApp '
-                f'para profissionais de saúde. Hoje você sente mais falta de tempo na agenda ou de pacientes '
-                f'confirmando consulta sem falhar?'
+                f'Oi, {short_name}, tudo certo? {DEFAULT_SENDER_INTRO} Trabalho com páginas e agendamento '
+                f'automático no WhatsApp para profissionais de saúde. Hoje você sente mais falta de tempo '
+                f'na agenda ou de pacientes confirmando consulta sem falhar?'
             ),
         ]
         return [_adapt_to_singular(v) if is_solo else v for v in variations]
@@ -420,19 +425,19 @@ def _niche_pain_variations(
     ):
         variations = [
             (
-                f'Oi, tudo bem? Pesquisando {niche_natural} em {short_city} encontrei {art} {short_name} '
-                f'no Google ({no_site_hint}). Uma curiosidade: quando um cliente novo pede orçamento, '
-                f'ele costuma pedir fotos de serviços anteriores antes de fechar?'
+                f'Oi, tudo bem? {DEFAULT_SENDER_INTRO} Pesquisando {niche_natural} em {short_city} '
+                f'encontrei {art} {short_name} no Google ({channel_hint}). Uma curiosidade: quando um '
+                f'cliente novo pede orçamento, ele costuma pedir fotos de serviços anteriores antes de fechar?'
             ),
             (
-                f'Olá! Vi {art} {short_name} aqui em {short_city} no Google Maps ({no_site_hint}). '
-                f'Hoje quem busca esse serviço com urgência já chama direto no WhatsApp ou vocês sentem '
-                f'que perdem pedidos para quem tem página própria no Google?'
+                f'Olá! {DEFAULT_SENDER_INTRO} Vi {art} {short_name} aqui em {short_city} no Google Maps '
+                f'({channel_hint}). Hoje quem busca esse serviço com urgência já chama pronto pra fechar '
+                f'ou a equipe perde muito tempo filtrando curioso no WhatsApp?'
             ),
             (
-                f'Oi, pessoal {prep_de} {short_name}! Vi o trabalho de vocês em {short_city}. '
-                f'Hoje os pedidos de orçamento chegam organizados no WhatsApp (com tipo de serviço e bairro) '
-                f'ou a equipe perde muito tempo filtrando curioso?'
+                f'Oi, pessoal {prep_de} {short_name}! {DEFAULT_SENDER_INTRO} Vi o trabalho de vocês em '
+                f'{short_city}. Hoje os pedidos de orçamento já chegam organizados no WhatsApp (com serviço '
+                f'e bairro) ou chegam muito picotados?'
             ),
         ]
         return [_adapt_to_singular(v) if is_solo else v for v in variations]
@@ -440,14 +445,14 @@ def _niche_pain_variations(
     if any(k in niche_low for k in ('arquitet', 'engenh', 'design de interior', 'interiores')):
         variations = [
             (
-                f'Olá! Vi o trabalho {prep_de} {short_name} em {short_city} ({no_site_hint}). '
-                f'Quando um cliente novo pede referências de projetos, vocês mandam o Instagram ou '
-                f'já têm um portfólio organizado em um link próprio?'
+                f'Olá! {DEFAULT_SENDER_INTRO} Vi o trabalho {prep_de} {short_name} em {short_city} '
+                f'({channel_hint}). Quando um cliente novo pede referências de projetos, vocês mandam o '
+                f'Instagram ou já têm um portfólio organizado em um link próprio?'
             ),
             (
-                f'Oi, tudo bem? Pesquisando {niche_natural} em {short_city} encontrei {art} {short_name} '
-                f'no Google. Quem contrata projeto de valor maior costuma pesquisar bastante antes — hoje '
-                f'vocês já têm uma página apresentando o portfólio ou usam só rede social?'
+                f'Oi, tudo bem? {DEFAULT_SENDER_INTRO} Pesquisando {niche_natural} em {short_city} '
+                f'encontrei {art} {short_name} no Google. Quem contrata projeto de valor maior costuma '
+                f'pesquisar bastante antes — hoje vocês já mostram o portfólio em página própria ou só em rede social?'
             ),
         ]
         return [_adapt_to_singular(v) if is_solo else v for v in variations]
@@ -507,12 +512,12 @@ def choose_first_message(
         ):
             variations = [
                 (
-                    f'Olá! Vi o perfil {prep_de} {short_name} aqui em {short_city} no Google com o link '
-                    f'do site{site_ref}. Hoje o site já permite escolher horário com lembrete automático '
-                    f'no WhatsApp ou ainda fica tudo manual na recepção?'
+                    f'Olá! {DEFAULT_SENDER_INTRO} Vi o perfil {prep_de} {short_name} em {short_city} no '
+                    f'Google com o link{site_ref}. Hoje o site já permite escolher horário com lembrete '
+                    f'automático no WhatsApp ou ainda fica tudo manual na recepção?'
                 ),
                 (
-                    f'Olá! Estava pesquisando opções em {short_city} e vi o perfil {prep_de} {short_name} '
+                    f'Olá! {DEFAULT_SENDER_INTRO} Estava vendo opções em {short_city} e vi {art} {short_name} '
                     f'no Google com o link{site_ref}. Hoje vocês ainda perdem tempo respondendo "tem horário '
                     f'amanhã?" no WhatsApp ou a agenda já roda integrada ao site?'
                 ),
@@ -520,27 +525,27 @@ def choose_first_message(
         elif any(k in niche_natural for k in ('advog', 'advoc', 'jurid', 'juríd')):
             variations = [
                 (
-                    f'Olá! Tudo bem? Vi o perfil {prep_de} {short_name} aqui em {short_city} no Google com o '
-                    f'link{site_ref}. Hoje essa página já apresenta as áreas de atuação e facilita o contato '
-                    f'institucional de forma clara para quem pesquisa o escritório?'
+                    f'Olá! Tudo bem? {DEFAULT_SENDER_INTRO} Vi o perfil {prep_de} {short_name} em {short_city} '
+                    f'no Google com o link{site_ref}. Hoje essa página já apresenta as áreas de atuação e '
+                    f'facilita o contato institucional de forma clara para quem pesquisa o escritório?'
                 ),
                 (
-                    f'Olá! Pesquisando {niche_natural} em {short_city} vi o perfil {prep_de} {short_name} '
-                    f'no Google com o link{site_ref}. Pergunta rápida: hoje quem pesquisa o escritório encontra '
-                    f'com clareza as informações institucionais e canal de contato nessa página?'
+                    f'Olá! {DEFAULT_SENDER_INTRO} Pesquisando {niche_natural} em {short_city} vi o perfil '
+                    f'{prep_de} {short_name} no Google com o link{site_ref}. Pergunta rápida: hoje quem pesquisa '
+                    f'o escritório encontra com clareza as informações institucionais e canal de contato?'
                 ),
             ]
         else:
             variations = [
                 (
-                    f'Olá! Tudo bem? Vi o perfil {prep_de} {short_name} aqui em {short_city} no Google e '
-                    f'notei o link do site{site_ref}. Hoje vocês sentem que o site já traz clientes novos '
-                    f'direto pro WhatsApp ou a maioria ainda chega por indicação e pelo Maps?'
+                    f'Olá! Tudo bem? {DEFAULT_SENDER_INTRO} Vi o perfil {prep_de} {short_name} em {short_city} '
+                    f'no Google com o link{site_ref}. Hoje o site já ajuda a filtrar pedidos no WhatsApp ou '
+                    f'a maioria ainda chega com dúvidas básicas?'
                 ),
                 (
-                    f'Olá! Estava pesquisando opções em {short_city} e vi o perfil {prep_de} {short_name} '
-                    f'no Google com o link{site_ref}. Pergunta rápida sem compromisso: hoje o site já gera '
-                    f'contatos no WhatsApp com frequência ou vocês dependem mais de indicação?'
+                    f'Olá! {DEFAULT_SENDER_INTRO} Pesquisando opções em {short_city} vi o perfil {prep_de} '
+                    f'{short_name} no Google com o link{site_ref}. Pergunta rápida: hoje o site já gera '
+                    f'contatos qualificados no WhatsApp ou vocês dependem mais de indicação?'
                 ),
             ]
         chosen_text = variations[sent_today % len(variations)]
