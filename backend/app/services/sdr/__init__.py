@@ -10,6 +10,7 @@ from app.services.sdr.guards import (
     is_away_or_wait_auto_reply,
     is_bot_loop_or_deadend_ivr,
     merge_conversation_turns,
+    sanitize_ai_reply,
 )
 from app.services.sdr.prompts import _build_gemini_contents, build_system_prompt
 from app.services.sdr.service import AiSdrService
@@ -27,6 +28,7 @@ __all__ = [
     'is_away_or_wait_auto_reply',
     'is_bot_loop_or_deadend_ivr',
     'merge_conversation_turns',
+    'sanitize_ai_reply',
     'build_system_prompt',
     '_build_gemini_contents',
 ]

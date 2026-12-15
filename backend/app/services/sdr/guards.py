@@ -122,6 +122,11 @@ AWAY_AUTO_REPLY_PHRASES = (
     'retornaremos assim que possível',
     'retornaremos assim que possivel',
     'em breve entraremos em contato',
+    'dará continuidade ao seu atendimento',
+    'dara continuidade ao seu atendimento',
+    'envie seu nome e o serviço desejado',
+    'envie seu nome e o servico desejado',
+    'em breve responderemos',
     'logo responderemos',
     'retornaremos seu contato',
     'estamos fechados no momento',
@@ -235,6 +240,23 @@ POLITE_GOODBYE_VARIATIONS = (
 )
 
 
+_THOUGHT_LEAK_RE = re.compile(
+    r'^\s*(?:\*\([^)]*\)\*|\((?:nota|obs|pensamento|racioc[ií]nio|interno|esta [ée] uma mensagem)[^)]*\)|\[(?:pensamento|nota|racioc[ií]nio)[^\]]*\])\s*',
+    re.IGNORECASE,
+)
+
+
+def sanitize_ai_reply(text: str) -> str:
+    """Strip any leaked LLM internal thought / meta-commentary blocks before sending to WhatsApp."""
+    cleaned = (text or '').strip()
+    while True:
+        updated = _THOUGHT_LEAK_RE.sub('', cleaned).strip()
+        if updated == cleaned:
+            break
+        cleaned = updated
+    return cleaned
+
+
 def _extract_ivr_options(text: str) -> list[tuple[str, str]]:
     options: list[tuple[str, str]] = []
     for line in (text or '').splitlines():
@@ -264,6 +286,13 @@ def detect_ivr_commercial_option(history: list[Message]) -> str | None:
     for keyword in IVR_COMMERCIAL_KEYWORDS:
         for digit, label in options:
             if keyword in label:
+                # Never repeat the exact same IVR digit twice in a row (breaks URA loops like Odontofaza 3 -> menu -> 3)
+                prev_assistant = next(
+                    (text.strip() for role, text in reversed(turns[:-1]) if role == 'assistant'),
+                    '',
+                )
+                if prev_assistant == digit:
+                    return None
                 return digit
 
     return None

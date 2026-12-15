@@ -159,17 +159,27 @@ async def handle_evolution_webhook(
         )
         return {'status': 'stored_manual_from_phone', 'lead_id': lead.id}
 
-    now = datetime.now(timezone.utc)
+    ts_raw = data.get('messageTimestamp')
+    now_utc = datetime.now(timezone.utc)
+    msg_dt = now_utc
+    if ts_raw is not None:
+        try:
+            parsed_dt = datetime.fromtimestamp(int(ts_raw), tz=timezone.utc)
+            if abs((now_utc - parsed_dt).total_seconds()) <= 86400:
+                msg_dt = parsed_dt
+        except Exception:
+            msg_dt = now_utc
+
     db.add(
         Message(
             lead_id=lead.id,
             sender='lead',
             text=text,
             external_id=external_id,
-            created_at=now,
+            created_at=msg_dt,
         )
     )
-    lead.last_message_at = now
+    lead.last_message_at = msg_dt
     if lead.stage in ('na_fila', 'abordado') and lead.ai_active:
         lead.stage = 'em_conversa_ia'
 

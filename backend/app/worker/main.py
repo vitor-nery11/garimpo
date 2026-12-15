@@ -325,6 +325,7 @@ async def process_ready_debounces(
     redis_service: RedisService,
     evolution_service: EvolutionService,
     ai_service: AiSdrService,
+    min_reply_gap_sec: int = 18,
 ) -> int:
     """Process all leads whose inbound message debounce window has expired."""
     ready_ids = await redis_service.get_ready_debounce_lead_ids()
@@ -555,6 +556,12 @@ async def process_ready_debounces(
                             extra={'event': 'auto_reply_ignored', 'lead_id': lead.id},
                         )
                 elif decision.reply_text:
+                    if min_reply_gap_sec > 0:
+                        reply_gap = await redis_service.seconds_until_global_send_allowed(
+                            min_reply_gap_sec
+                        )
+                        if reply_gap > 0:
+                            await asyncio.sleep(min(reply_gap, min_reply_gap_sec))
                     await redis_service.mark_outgoing_message(lead.id, decision.reply_text)
                     sent_ok = await evolution_service.send_text_message(
                         lead.phone, decision.reply_text

@@ -1612,7 +1612,7 @@ async def test_territory_coverage_and_skip_already_contacted(test_env, monkeypat
 
 @pytest.mark.asyncio
 async def test_latest_batch_fixes_ura_solo_grammar_ig_variations_and_rating_guard():
-    from datetime import datetime, timezone
+    from datetime import datetime, timedelta, timezone
     from app.models.lead import BrainSettings, Lead, Message
     from app.services.ai_sdr_service import (
         AiSdrService,
@@ -2216,7 +2216,7 @@ async def test_antiban_v2_shields_and_batch_dlq_recovery(test_env, monkeypatch):
 async def test_rag_knowledge_base_crud_retrieval_niche_isolation_and_brain_simulator(
     test_env,
 ):
-    from datetime import datetime, timezone
+    from datetime import datetime, timedelta, timezone
     from app.models.lead import BrainSettings, Lead, Message
     from app.services.rag_service import retrieve_relevant_chunks
     from app.services.sdr.prompts import build_system_prompt
@@ -2501,6 +2501,83 @@ async def test_rag_knowledge_base_crud_retrieval_niche_isolation_and_brain_simul
         assert 'Dentista Ilhéus' not in msg_bio
         assert 'Bio Clean Clínica Odontológica' in msg_bio
         assert 'Clínica Odontológica em Ilhéus' not in msg_bio
+
+        # 7. Anti-thought-leak sanitizer, new clinic auto-replies, repeated IVR loop, & webhook messageTimestamp
+        from app.services.sdr.guards import is_bot_loop_or_deadend_ivr, sanitize_ai_reply
+
+        leaked = (
+            '*(Esta é uma mensagem automática de recepção do WhatsApp Business. '
+            'Vou reenviar a pergunta de forma leve.)*\n\n'
+            'Oi, Dra. Isabela! Tudo bem?'
+        )
+        assert sanitize_ai_reply(leaked) == 'Oi, Dra. Isabela! Tudo bem?'
+
+        isabela_hist = [
+            Message(id='is1', lead_id='l-is', sender='ai', text='Oi, Dra Isabela!', created_at=now),
+            Message(
+                id='is2',
+                lead_id='l-is',
+                sender='lead',
+                text='Recebemos sua mensagem e, em breve, nossa equipe dará continuidade ao seu atendimento.',
+                created_at=now + timedelta(minutes=120),
+            ),
+        ]
+        assert is_away_or_wait_auto_reply(isabela_hist) is True
+
+        odontosul_hist = [
+            Message(id='os1', lead_id='l-os', sender='ai', text='Oi, Odontosul!', created_at=now),
+            Message(
+                id='os2',
+                lead_id='l-os',
+                sender='lead',
+                text='Para agilizar seu atendimento, envie seu nome e o serviço desejado. Em breve responderemos.',
+                created_at=now + timedelta(minutes=90),
+            ),
+        ]
+        assert is_away_or_wait_auto_reply(odontosul_hist) is True
+
+        # Repeated IVR menu after AI already answered '3' -> stop sending '3' and pause AI
+        repeated_ivr = [
+            Message(id='ru1', lead_id='l-ru', sender='ai', text='Olá!', created_at=now),
+            Message(
+                id='ru2',
+                lead_id='l-ru',
+                sender='lead',
+                text='1️⃣ Agendar consulta\n2️⃣ Remarcar consulta\n3️⃣ Outro assunto',
+                created_at=now + timedelta(seconds=3),
+            ),
+            Message(id='ru3', lead_id='l-ru', sender='ai', text='3', created_at=now + timedelta(seconds=10)),
+            Message(
+                id='ru4',
+                lead_id='l-ru',
+                sender='lead',
+                text='1️⃣ Agendar consulta\n2️⃣ Remarcar consulta\n3️⃣ Outro assunto',
+                created_at=now + timedelta(seconds=15),
+            ),
+        ]
+        assert detect_ivr_commercial_option(repeated_ivr) is None
+        assert is_bot_loop_or_deadend_ivr(repeated_ivr) is True
+
+        # Webhook preserves messageTimestamp when within 24h so delayed webhooks still trigger <=10s auto-greeting guard
+        ts_recent = int((now - timedelta(seconds=30)).timestamp())
+        r_wh_ts = await client.post(
+            '/api/v1/webhooks/evolution',
+            json={
+                'event': 'messages.upsert',
+                'instance': 'test_instance',
+                'data': {
+                    'key': {
+                        'id': 'ts-check-1',
+                        'fromMe': False,
+                        'remoteJid': '5573999554433@s.whatsapp.net',
+                    },
+                    'message': {'conversation': 'Mensagem com timestamp real'},
+                    'messageTimestamp': ts_recent,
+                },
+            },
+        )
+        assert r_wh_ts.status_code == 200
+
 
 
 

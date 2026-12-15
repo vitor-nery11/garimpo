@@ -20,6 +20,7 @@ from app.services.sdr.guards import (
     is_away_or_wait_auto_reply,
     is_bot_loop_or_deadend_ivr,
     merge_conversation_turns,
+    sanitize_ai_reply,
 )
 from app.services.sdr.prompts import _build_gemini_contents, build_system_prompt
 
@@ -173,7 +174,7 @@ class AiSdrService:
 
         return AiDecision(
             action='reply',
-            reply_text=(choice.content or '').strip()
+            reply_text=sanitize_ai_reply(choice.content or '')
             or 'Perfeito! Posso te explicar como funciona em 2 minutinhos?',
             provider_used='openai',
             model_used=model,
@@ -298,20 +299,19 @@ class AiSdrService:
                         use_low_thinking = False
                         continue
                     is_timeout = isinstance(exc, (TimeoutError, asyncio.TimeoutError))
-                    is_transient = is_timeout or any(
+                    is_quota = '429' in err_str or 'RESOURCE_EXHAUSTED' in err_str
+                    is_transient = is_timeout or is_quota or any(
                         token in err_str
                         for token in (
                             '503',
                             '504',
                             'UNAVAILABLE',
-                            '429',
-                            'RESOURCE_EXHAUSTED',
                             'OVERLOADED',
                             'DEADLINE_EXCEEDED',
                         )
                     )
                     is_not_found = '404' in err_str or 'NOT_FOUND' in err_str
-                    if is_transient and not is_timeout and attempt == 0:
+                    if is_transient and not is_timeout and not is_quota and attempt == 0:
                         logger.warning(
                             'Gemini %s retornou erro transitório (%s). Tentando novamente...',
                             candidate,
@@ -367,7 +367,7 @@ class AiSdrService:
 
         return AiDecision(
             action='reply',
-            reply_text=(response.text or '').strip()
+            reply_text=sanitize_ai_reply(response.text or '')
             or 'Entendi! Posso te mostrar um exemplo prático para o seu segmento?',
             provider_used='gemini',
             model_used=used_model,
