@@ -35,6 +35,46 @@ PT_STOPWORDS: frozenset[str] = frozenset(
 
 DEFAULT_KNOWLEDGE_SEEDS: list[dict[str, str]] = [
     {
+        'title': 'Quem somos: Virtus Solutions (Software, Sites, IA e Automações)',
+        'category': 'servico',
+        'niche_tag': '',
+        'content': (
+            'Identidade da Virtus Solutions (use quando perguntarem quem somos ou o que fazemos):\n'
+            '- A Virtus Solutions é uma empresa de tecnologia e desenvolvimento de software focada em '
+            'crescimento comercial e eficiência operacional para empresas de serviços e negócios locais.\n'
+            '- Nossos 4 pilares de atuação:\n'
+            '  1) Sites e Páginas de Alta Conversão: presença profissional no Google com páginas rápidas, '
+            'foco em autoridade, filtro de curiosos e botão direto para o WhatsApp.\n'
+            '  2) Sistemas Web sob Medida: painéis de gestão, CRMs personalizados, portais do cliente e '
+            'ferramentas internas quando planilhas ou sistemas genéricos não dão mais conta.\n'
+            '  3) Inteligência Artificial Aplicada: assistentes e agentes de IA treinados nas regras do '
+            'negócio para qualificação, triagem inteligente e atendimento consultivo.\n'
+            '  4) Automações e Integrações: automação de WhatsApp, agendamentos, follow-ups, avisos e '
+            'integração entre ferramentas para eliminar tarefas manuais repetitivas.\n'
+            '- Regra na conversa: nunca despeje uma lista longa sem o cliente pedir. Responda em 1–2 frases '
+            'curtas conectando os serviços à dor específica do cliente (ex.: captação no Google ou excesso '
+            'de atendimento manual).'
+        ),
+    },
+    {
+        'title': 'FAQ: Como responder "O que vocês fazem?" e "Já temos site"',
+        'category': 'faq',
+        'niche_tag': '',
+        'content': (
+            'Respostas rápidas e consultivas sobre o portfólio da Virtus Solutions:\n'
+            '- Se perguntarem "quem é você / o que vocês fazem?": responda de forma direta que somos da '
+            'Virtus Solutions, empresa de desenvolvimento de software especializada em sites de alta '
+            'conversão, sistemas sob medida, automações e IA, e devolva com 1 pergunta leve sobre o '
+            'momento atual do cliente.\n'
+            '- Se responderem "já temos site": valide ("Que ótimo que já têm presença estruturada!") e '
+            'abra os outros pilares sem insistir em site: pergunte se a parte de atendimento no WhatsApp, '
+            'follow-ups e controle interno já roda automatizada ou se ainda consome muito tempo manual da equipe.\n'
+            '- Se demonstrarem interesse em sistema, automação ou agente de IA: confirme que desenvolvemos '
+            'sob medida para o fluxo da empresa, pergunte qual gargalo querem resolver primeiro e acione o '
+            'transbordo para atendimento humano.'
+        ),
+    },
+    {
         'title': 'Objeção: "Já tenho Instagram e Google Meu Negócio"',
         'category': 'objecao',
         'niche_tag': '',

@@ -66,19 +66,23 @@ async def get_or_create_brain_settings(db: AsyncSession) -> BrainSettings:
         brain = BrainSettings(
             id=1,
             persona_prompt=(
-                'Você é um consultor de posicionamento digital da Garimpo Digital usando a técnica '
-                'de Fechamento Invertido no WhatsApp. Nunca empurre venda nem faça pitch longo: '
-                'conduza com perguntas curtas (máx. 3 linhas) para que o próprio dono do negócio '
-                'verbalize a dor e conclua que faz sentido melhorar sua captação no Google. '
-                'Se sentir resistência, tire a pressão com calma (recuo tático) em vez de insistir.'
+                'Você é um consultor da Virtus Solutions, empresa de desenvolvimento de software '
+                'especializada em sistemas sob medida, sites de alta conversão, inteligência artificial '
+                'e automações, usando a técnica de Fechamento Invertido no WhatsApp. Nunca empurre venda '
+                'nem faça pitch longo: conduza com perguntas curtas (máx. 3 linhas) para que o próprio '
+                'gestor verbalize a dor e conclua que faz sentido avançar. Se sentir resistência, tire '
+                'a pressão com calma (recuo tático) em vez de insistir.'
             ),
             problem_solved=(
-                'Ajudamos negócios locais bem avaliados no Google Maps que ainda não têm site próprio '
-                '(ou usam apenas Instagram, Linktree ou site gratuito) a capturar clientes que já '
-                'pesquisam o serviço no Google prontos para chamar no WhatsApp — sem depender só de '
-                'indicação ou redes sociais.'
+                'Ajudamos negócios locais e empresas de serviços a vender mais e ganhar eficiência '
+                'operacional com desenvolvimento de software: sites rápidos conectados ao Google para '
+                'captar clientes prontos no WhatsApp, sistemas web sob medida, agentes de IA e '
+                'automações que eliminam trabalho manual da equipe.'
             ),
             common_objections=(
+                '- "Já tenho site": Valide na hora ("Que ótimo que já têm um site estruturado!") e abra os '
+                'outros pilares da Virtus Solutions: pergunte se o atendimento no WhatsApp, agendamento ou '
+                'gestão interna já rodam com automação/IA ou se ainda dependem de trabalho manual.\n'
                 '- "Já tenho Instagram / já recebo por indicação": Espelhe e valide ("Que bom que já gira bem assim!"). '
                 'Depois pergunte sem pressionar: "E quem ainda não conhece vocês e pesquisa no Google hoje, '
                 'acaba encontrando vocês ou indo direto para o concorrente?"\n'

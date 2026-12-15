@@ -2229,17 +2229,30 @@ async def test_rag_knowledge_base_crud_retrieval_niche_isolation_and_brain_simul
         # 1. Seed starter knowledge cards (idempotent on second call)
         r_seed = await client.post('/api/v1/knowledge/seed-defaults')
         assert r_seed.status_code == 200
-        assert r_seed.json()['created_count'] == 4
+        assert r_seed.json()['created_count'] == 6
         assert r_seed.json()['skipped_count'] == 0
 
         r_seed_again = await client.post('/api/v1/knowledge/seed-defaults')
         assert r_seed_again.status_code == 200
         assert r_seed_again.json()['created_count'] == 0
-        assert r_seed_again.json()['skipped_count'] == 4
+        assert r_seed_again.json()['skipped_count'] == 6
 
         r_list = await client.get('/api/v1/knowledge')
         assert r_list.status_code == 200
-        assert len(r_list.json()) == 4
+        assert len(r_list.json()) == 6
+
+        r_who = await client.post(
+            '/api/v1/knowledge/search',
+            json={
+                'query': 'o que vocês fazem desenvolvimento de software sistemas sites ia automacoes',
+                'niche': 'Clínica Odontológica',
+                'top_k': 3,
+            },
+        )
+        assert r_who.status_code == 200
+        who_hits = r_who.json()
+        assert len(who_hits) >= 1
+        assert any('Virtus Solutions' in h['title'] for h in who_hits)
 
         # 2. Niche isolation & hybrid retrieval ranking
         r_odonto = await client.post(
