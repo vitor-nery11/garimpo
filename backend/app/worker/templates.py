@@ -5,7 +5,7 @@ from app.models.lead import Lead
 
 PERSONAL_PREFIXES = ('dr ', 'dra ', 'dr.', 'dra.')
 LEADING_ROLE_PREFIX_RE = re.compile(
-    r'^(?:advogad[oa]|escrit[óo]rio\s+do|escrit[óo]rio\s+da)\s+(?=(?:dr\.?|dra\.?)\s+)',
+    r'^(?:advogad[oa]|dentista|cirurgi[ãa]o?-?dentista|escrit[óo]rio\s+do|escrit[óo]rio\s+da)\s+(?=(?:dr\.?|dra\.?)\s+)',
     re.IGNORECASE,
 )
 ORG_KEYWORDS = (

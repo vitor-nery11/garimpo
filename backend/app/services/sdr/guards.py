@@ -115,6 +115,10 @@ AWAY_AUTO_REPLY_PHRASES = (
     'nosso horario de atendimento',
     'assim que possível retornaremos',
     'assim que possivel retornaremos',
+    'assim que possível, retornaremos',
+    'assim que possivel, retornaremos',
+    'retornaremos sua mensagem',
+    'dar continuidade ao seu atendimento',
     'assim que possível entraremos em contato',
     'assim que possivel entraremos em contato',
     'deixe sua mensagem que assim que possível',
@@ -127,6 +131,12 @@ AWAY_AUTO_REPLY_PHRASES = (
     'envie seu nome e o serviço desejado',
     'envie seu nome e o servico desejado',
     'em breve responderemos',
+    'aguarde, já te atendemos',
+    'aguarde, ja te atendemos',
+    'já te atendemos',
+    'ja te atendemos',
+    'darmos continuidade',
+    'em poucos instantes',
     'logo responderemos',
     'retornaremos seu contato',
     'estamos fechados no momento',
@@ -401,6 +411,33 @@ def merge_conversation_turns(
     return [(role, '\n'.join(parts)) for role, parts in merged]
 
 
+def _trailing_lead_burst(history: list[Message], max_gap_sec: int = 60) -> list[Message]:
+    """Return only the latest continuous burst of lead messages after the last assistant turn."""
+    last_ai_idx = -1
+    for idx, m in enumerate(history):
+        if m.sender in ('ai', 'user'):
+            last_ai_idx = idx
+
+    trailing = [
+        m
+        for m in history[last_ai_idx + 1 :]
+        if m.sender == 'lead' and (m.text or '').strip()
+    ]
+    if len(trailing) <= 1:
+        return trailing
+
+    burst = [trailing[-1]]
+    for prev_msg in reversed(trailing[:-1]):
+        curr_msg = burst[-1]
+        if prev_msg.created_at and curr_msg.created_at:
+            gap = (curr_msg.created_at - prev_msg.created_at).total_seconds()
+            if gap > max_gap_sec:
+                break
+        burst.append(prev_msg)
+    burst.reverse()
+    return burst
+
+
 def is_away_or_wait_auto_reply(
     history: list[Message], handoff_triggers: str = ''
 ) -> bool:
@@ -409,10 +446,13 @@ def is_away_or_wait_auto_reply(
     if not ai_messages:
         return False
 
-    turns = merge_conversation_turns(history)
-    last_lead_text = next(
-        (text.lower() for role, text in reversed(turns) if role == 'lead'), ''
-    )
+    latest_burst = _trailing_lead_burst(history)
+    if not latest_burst:
+        return False
+
+    last_lead_text = '\n'.join(
+        (m.text or '').strip() for m in latest_burst if (m.text or '').strip()
+    ).lower()
     if not last_lead_text:
         return False
 
@@ -427,17 +467,9 @@ def is_away_or_wait_auto_reply(
         return True
 
     last_ai = ai_messages[-1]
-    lead_after_ai = [
-        m
-        for m in history
-        if m.sender == 'lead'
-        and m.created_at
-        and last_ai.created_at
-        and m.created_at >= last_ai.created_at
-    ]
-    if lead_after_ai:
+    if latest_burst[0].created_at and last_ai.created_at:
         first_reply_delta = (
-            lead_after_ai[0].created_at - last_ai.created_at
+            latest_burst[0].created_at - last_ai.created_at
         ).total_seconds()
         if 0 <= first_reply_delta <= 10 and any(
             phrase in last_lead_text for phrase in INSTANT_AUTO_GREETING_PHRASES

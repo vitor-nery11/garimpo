@@ -2718,6 +2718,43 @@ async def test_gemini_failover_to_groq_and_direct_groq_provider(monkeypatch):
         vecs, emb_mode = await embed_texts(['texto teste'], provider='groq', api_key='fake-groq-key')
         assert vecs is None
         assert emb_mode == 'lexical'
+
+        # 4) Bot away burst followed 12m later by a real human reply must NOT be silenced
+        from app.services.sdr.guards import is_away_or_wait_auto_reply
+        from app.worker.templates import clean_company_name
+
+        camilla_bot_only = [
+            Message(id='c1', lead_id='l-cam', sender='ai', text='Oi!', created_at=now),
+            Message(
+                id='c2',
+                lead_id='l-cam',
+                sender='lead',
+                text='Assim que possível, retornaremos sua mensagem para dar continuidade ao seu atendimento.',
+                created_at=now + timedelta(seconds=4),
+            ),
+        ]
+        assert is_away_or_wait_auto_reply(camilla_bot_only) is True
+
+        camilla_human_followup = camilla_bot_only + [
+            Message(
+                id='c3',
+                lead_id='l-cam',
+                sender='lead',
+                text='Bom dia\nDepende',
+                created_at=now + timedelta(minutes=12),
+            ),
+        ]
+        assert is_away_or_wait_auto_reply(camilla_human_followup) is False
+
+        assert is_away_or_wait_auto_reply([
+            Message(id='v1', lead_id='l-v', sender='ai', text='Aguardo!', created_at=now),
+            Message(id='v2', lead_id='l-v', sender='lead', text='Aguarde, já te atendemos! 💙', created_at=now + timedelta(seconds=19)),
+        ]) is True
+        assert is_away_or_wait_auto_reply([
+            Message(id='cg1', lead_id='l-cg', sender='ai', text='Oi!', created_at=now),
+            Message(id='cg2', lead_id='l-cg', sender='lead', text='Em poucos instantes já entraremos em contato para darmos continuidade.', created_at=now + timedelta(seconds=2)),
+        ]) is True
+        assert clean_company_name('Dentista Dra Camilla Santana', 'Itabuna, BA') == 'Dra Camilla Santana'
     finally:
         monkeypatch.delenv('GEMINI_API_KEY', raising=False)
         monkeypatch.delenv('GROQ_API_KEY', raising=False)

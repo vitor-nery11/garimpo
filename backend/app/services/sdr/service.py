@@ -435,8 +435,6 @@ class AiSdrService:
             fallback_model,
             'gemini-3.5-flash',
             'gemini-3.6-flash',
-            'gemini-3.7-flash',
-            'gemini-3.8-flash',
             'gemini-3.5-flash-lite',
             'gemini-3.1-flash-lite',
         ):
@@ -490,16 +488,16 @@ class AiSdrService:
                         )
                         use_low_thinking = False
                         continue
-                    is_timeout = isinstance(exc, (TimeoutError, asyncio.TimeoutError))
+                    is_timeout = isinstance(exc, (TimeoutError, asyncio.TimeoutError)) or (
+                        '504' in err_str or 'DEADLINE_EXCEEDED' in err_str
+                    )
                     is_quota = '429' in err_str or 'RESOURCE_EXHAUSTED' in err_str
                     is_transient = is_timeout or is_quota or any(
                         token in err_str
                         for token in (
                             '503',
-                            '504',
                             'UNAVAILABLE',
                             'OVERLOADED',
-                            'DEADLINE_EXCEEDED',
                         )
                     )
                     is_not_found = '404' in err_str or 'NOT_FOUND' in err_str
