@@ -673,13 +673,14 @@ async def process_one_followup(
                 .order_by(Lead.last_message_at.asc().nullsfirst())
             )
             candidates = list(res.scalars().all())
+            fallback_target_id: str | None = None
             for cand in candidates:
                 classified = classify_lead_silence(
                     cand, handoff_triggers=brain.handoff_triggers
                 )
                 if classified is None:
                     continue
-                _, last_out_dt, _ = classified
+                silence_reason, last_out_dt, _ = classified
 
                 # Optional auto-classify as sem_interesse after final follow-up goes unanswered past delay
                 if cand.followup_count >= max_fu:
@@ -712,8 +713,13 @@ async def process_one_followup(
                     tz_name=tz_name,
                     now=now_utc,
                 ):
-                    target_lead_id = cand.id
-                    break
+                    if silence_reason == 'sumiu_conversa':
+                        target_lead_id = cand.id
+                        break
+                    if fallback_target_id is None:
+                        fallback_target_id = cand.id
+            if target_lead_id is None:
+                target_lead_id = fallback_target_id
 
         if not target_lead_id:
             return 0

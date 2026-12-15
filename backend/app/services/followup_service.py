@@ -20,9 +20,11 @@ from app.services.redis_service import RedisService
 from app.services.sdr.guards import (
     detect_ivr_commercial_option,
     is_away_or_wait_auto_reply,
+    is_bot_loop_or_deadend_ivr,
 )
 from app.worker.templates import (
     _adapt_to_singular,
+    article_for_company,
     clean_city_name,
     clean_company_name,
     is_personal_professional_name,
@@ -110,6 +112,74 @@ FOLLOWUP_BREAKUP_VARIATIONS = (
     ),
 )
 
+FOLLOWUP_SUMIU_CONVERSA_PREVIA = (
+    (
+        'Oi! Passando só pra confirmar se faz sentido eu montar aquela prévia sem compromisso '
+        'da {nome_empresa} pra vocês já avaliarem com calma pra virada do ano. Sem pressão alguma!'
+    ),
+    (
+        'Olá, tudo bem? Retomando rapidinho nossa conversa sobre a prévia da {nome_empresa} — '
+        'quer que eu já deixe esse esboço pronto pra vocês darem uma olhada sem compromisso?'
+    ),
+    (
+        'Oi! Sei que o dia a dia na {nome_empresa} é corrido. Caso ainda queira ver aquela prévia '
+        'no Google sem compromisso pra começar o ano bem posicionado, me dá um alô por aqui!'
+    ),
+)
+
+FOLLOWUP_SUMIU_CONVERSA_ORG = (
+    (
+        'Oi! Passando só pra retomar nossa conversa por aqui — sei que a rotina na {nome_empresa} '
+        'é bem corrida. Conseguiram pensar naquela ideia de organizar a presença no Google?'
+    ),
+    (
+        'Olá, pessoal da {nome_empresa}! Só pra não deixar nosso papo perdido aqui no WhatsApp: '
+        'faz sentido retomarmos agora ou preferem alinhar pensando já na virada para janeiro?'
+    ),
+    (
+        'Oi, tudo bem? Sei que o pessoal aí deve estar na correria. Conseguiram falar com quem cuida '
+        'dessa parte ou prefere que eu chame em outro momento?'
+    ),
+    (
+        'Olá! Retomando rapidinho nossa conversa de antes sobre a captação da {nome_empresa} no Google. '
+        'Se fizer sentido darmos sequência sem compromisso, estou por aqui!'
+    ),
+)
+
+FOLLOWUP_SUMIU_CONVERSA_SOLO = (
+    (
+        'Oi, {nome_empresa}! Passando só pra retomar nossa conversa por aqui — sei que a rotina é corrida. '
+        'Faz sentido retomarmos agora ou prefere organizar já pensando em janeiro?'
+    ),
+    (
+        'Olá, {nome_empresa}, tudo bem? Só pra não deixar nosso assunto perdido no WhatsApp: '
+        'faz sentido prepararmos aquela prévia rápida sem compromisso ou prefere deixar pra depois?'
+    ),
+    (
+        'Oi, {nome_empresa}! Retomando rapidinho nossa conversa anterior sobre sua presença no Google '
+        'em {cidade}. Se quiser dar sequência sem pressão alguma, é só me responder por aqui!'
+    ),
+)
+
+FOLLOWUP_SUMIU_CONVERSA_BREAKUP = (
+    (
+        'Olá! Só passando pra encerrar nosso acompanhamento por aqui pra não tomar mais o tempo de vocês. '
+        'Se na virada de janeiro quiserem retomar aquela conversa sobre a {nome_empresa} no Google, '
+        'é só me dar um toque. Ótima semana!'
+    ),
+    (
+        'Oi! Como o fim de ano costuma ser corrido por aí, vou fechar nossa conversa por aqui pra não incomodar. '
+        'Quando quiserem ver uma prévia pra {nome_empresa} sem compromisso, fico à disposição!'
+    ),
+)
+
+def _apply_company_prepositions(text: str, short_name: str, *, is_solo: bool) -> str:
+    if is_solo or not short_name:
+        return text
+    if article_for_company(short_name) == 'o':
+        text = text.replace(f'da {short_name}', f'do {short_name}')
+        text = text.replace(f'na {short_name}', f'no {short_name}')
+    return text
 # Avoid auto-blasting very stale leads (> 7 days silent) which increases WhatsApp spam reports
 FOLLOWUP_MAX_AUTO_AGE_DAYS = 7
 
@@ -137,7 +207,7 @@ def classify_lead_silence(
         list(lead.messages or []),
         key=lambda m: _as_utc(m.created_at) or datetime.min.replace(tzinfo=timezone.utc),
     )
-    ai_messages = [m for m in messages if m.sender == 'ai']
+    ai_messages = [m for m in messages if m.sender in ('ai', 'user')]
     if not ai_messages:
         return None
 
@@ -151,12 +221,14 @@ def classify_lead_silence(
     if not lead_messages:
         return 'sem_resposta', last_ai_dt, last_ai.text
 
-    # Case 2: Only automated bot replies arrived (WhatsApp Business away/greeting/URA)
+    # Case 2: Only automated bot replies arrived (WhatsApp Business away/greeting/URA/dead-end bot)
     all_lead_are_bots = True
     for lm in lead_messages:
         sub_hist = [m for m in messages if (_as_utc(m.created_at) or last_ai_dt) <= (_as_utc(lm.created_at) or last_ai_dt)]
-        is_bot = is_away_or_wait_auto_reply(sub_hist, handoff_triggers) or (
-            detect_ivr_commercial_option(sub_hist) is not None
+        is_bot = (
+            is_away_or_wait_auto_reply(sub_hist, handoff_triggers)
+            or is_bot_loop_or_deadend_ivr(sub_hist)
+            or (detect_ivr_commercial_option(sub_hist) is not None)
         )
         if not is_bot:
             all_lead_are_bots = False
@@ -167,9 +239,9 @@ def classify_lead_silence(
         ref_dt = _as_utc(lead.last_followup_at) or last_ai_dt
         return 'so_bot', max(ref_dt, last_ai_dt), last_msg.text
 
-    # Case 3: Human replied earlier, then AI responded last and the lead went silent
+    # Case 3: Human replied earlier, then AI/user responded last and the lead went silent
     last_msg = messages[-1]
-    if last_msg.sender == 'ai':
+    if last_msg.sender in ('ai', 'user'):
         return 'sumiu_conversa', last_ai_dt, last_msg.text
 
     # Human sent the latest message (AI still owes a reply or debounce is pending) -> NOT a follow-up candidate
@@ -217,13 +289,46 @@ def choose_followup_message(
     *,
     step_number: int | None = None,
     seed: int = 0,
+    silence_reason: SilenceReason | None = None,
 ) -> str:
-    """Render a natural, anti-spam follow-up message adapted for company or solo practitioner."""
+    """Render a natural, anti-spam follow-up message adapted for company, solo, or stalled active chats."""
     max_fu = max(1, int(brain.max_followups or 2))
-    next_step = step_number if step_number is not None else (lead.followup_count + 1)
+    next_step = step_number if step_number is not None else ((lead.followup_count or 0) + 1)
     templates = brain.followup_templates or DEFAULT_FOLLOWUP_TEMPLATES
     is_solo = is_personal_professional_name(lead.company_name)
     is_final_step = next_step >= max_fu and max_fu >= 2
+
+    if silence_reason is None:
+        classified = classify_lead_silence(lead, handoff_triggers=brain.handoff_triggers)
+        if classified is not None:
+            silence_reason = classified[0]
+
+    short_city = clean_city_name(lead.city)
+    short_name = clean_company_name(lead.company_name, short_city)
+    idx_seed = seed + sum(ord(c) for c in lead.id[:6])
+
+    # Stalled active conversations (human replied earlier and stopped) get contextual warm copy
+    if silence_reason == 'sumiu_conversa':
+        outbound_texts = ' '.join(
+            (m.text or '').lower() for m in (lead.messages or []) if m.sender in ('ai', 'user')
+        )
+        offered_preview = 'prévia' in outbound_texts or 'previa' in outbound_texts
+        if is_final_step:
+            raw = FOLLOWUP_SUMIU_CONVERSA_BREAKUP[idx_seed % len(FOLLOWUP_SUMIU_CONVERSA_BREAKUP)]
+        elif offered_preview:
+            raw = FOLLOWUP_SUMIU_CONVERSA_PREVIA[idx_seed % len(FOLLOWUP_SUMIU_CONVERSA_PREVIA)]
+        elif is_solo:
+            raw = FOLLOWUP_SUMIU_CONVERSA_SOLO[idx_seed % len(FOLLOWUP_SUMIU_CONVERSA_SOLO)]
+        else:
+            raw = FOLLOWUP_SUMIU_CONVERSA_ORG[idx_seed % len(FOLLOWUP_SUMIU_CONVERSA_ORG)]
+
+        rendered = (
+            raw.replace('{nome_empresa}', short_name)
+            .replace('{cidade}', short_city)
+            .replace('{nicho}', lead.niche)
+        )
+        rendered = _apply_company_prepositions(rendered, short_name, is_solo=is_solo)
+        return _adapt_to_singular(rendered) if is_solo else rendered
 
     # If the user customized a specific template for this step (different from default), honor it
     tpl_idx = min(max(0, next_step - 1), len(templates) - 1) if templates else -1
@@ -233,11 +338,6 @@ def choose_followup_message(
         if tpl_content and tpl_content not in default_contents:
             rendered = render_first_message(tpl_content, lead)
             return _adapt_to_singular(rendered) if is_solo else rendered
-
-    # Built-in anti-spam rotation using clean names and singular/plural adaptation
-    short_city = clean_city_name(lead.city)
-    short_name = clean_company_name(lead.company_name, short_city)
-    idx_seed = (seed + sum(ord(c) for c in lead.id[:6]))
 
     if is_final_step:
         raw = FOLLOWUP_BREAKUP_VARIATIONS[idx_seed % len(FOLLOWUP_BREAKUP_VARIATIONS)]
@@ -324,7 +424,13 @@ async def build_followup_overview(
             waiting_count += 1
 
         next_step = min(max_fu, lead.followup_count + 1)
-        preview = choose_followup_message(lead, brain, step_number=next_step, seed=idx)
+        preview = choose_followup_message(
+            lead,
+            brain,
+            step_number=next_step,
+            seed=idx,
+            silence_reason=silence_reason,
+        )
 
         candidates.append(
             FollowupCandidateOut(
@@ -349,7 +455,14 @@ async def build_followup_overview(
         )
 
     order = {'ready': 0, 'queued': 1, 'waiting': 2, 'completed': 3}
-    candidates.sort(key=lambda c: (order[c.status], -c.hours_since_last_outbound))
+    reason_order = {'sumiu_conversa': 0, 'sem_resposta': 1, 'so_bot': 2}
+    candidates.sort(
+        key=lambda c: (
+            order[c.status],
+            reason_order[c.silence_reason],
+            c.hours_since_last_outbound if c.silence_reason == 'sumiu_conversa' else -c.hours_since_last_outbound,
+        )
+    )
 
     return FollowupOverviewOut(
         settings=brain_to_followup_settings(brain),

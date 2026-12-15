@@ -2761,6 +2761,183 @@ async def test_gemini_failover_to_groq_and_direct_groq_provider(monkeypatch):
         get_settings.cache_clear()
 
 
+@pytest.mark.asyncio
+async def test_stalled_conversation_followup_priority_deadend_bot_and_year_end_seasonality(
+    test_env,
+):
+    from datetime import datetime, timedelta, timezone
+    from app.models.lead import BrainSettings, Lead, Message
+    from app.services.followup_service import choose_followup_message, classify_lead_silence
+    from app.services.sdr.prompts import build_system_prompt
+    from app.worker.templates import choose_first_message
+
+    app = test_env['app']
+    session_factory = test_env['session_factory']
+    transport = ASGITransport(app=app)
+
+    now = datetime.now(timezone.utc)
+    yesterday = now - timedelta(hours=26)
+
+    # 1. Dead-end IVR loop ("Desculpe, não entendi sua resposta") must classify as 'so_bot', NOT 'sumiu_conversa'
+    deadend_lead = Lead(
+        id='deadend-1',
+        company_name='Médico Center',
+        niche='Clínica Odontológica',
+        city='Ilhéus, BA',
+        phone='5573999000011',
+        diagnostic='sem_site',
+        stage='em_conversa_ia',
+        ai_active=True,
+        messages=[
+            Message(id='d1', lead_id='deadend-1', sender='ai', text='Olá!', created_at=yesterday),
+            Message(
+                id='d2',
+                lead_id='deadend-1',
+                sender='lead',
+                text='1- Clínica\n2- Laboratório',
+                created_at=yesterday + timedelta(seconds=10),
+            ),
+            Message(
+                id='d3',
+                lead_id='deadend-1',
+                sender='lead',
+                text='*Desculpe, não entendi sua resposta.* 😅\nPor favor, digite apenas o *número* da opção desejada.',
+                created_at=yesterday + timedelta(seconds=20),
+            ),
+        ],
+    )
+    deadend_class = classify_lead_silence(deadend_lead)
+    assert deadend_class is not None
+    assert deadend_class[0] == 'so_bot'
+
+    # 2. Stalled active conversation where AI offered a 'prévia' -> contextual preview follow-up copy
+    stalled_preview = Lead(
+        id='stalled-prev-1',
+        company_name='Odonto Clean Itabuna',
+        niche='Clínica Odontológica',
+        city='Itabuna, BA',
+        phone='5573999000022',
+        diagnostic='so_instagram',
+        stage='em_conversa_ia',
+        ai_active=True,
+        messages=[
+            Message(id='sp1', lead_id='stalled-prev-1', sender='ai', text='Olá!', created_at=yesterday),
+            Message(
+                id='sp2',
+                lead_id='stalled-prev-1',
+                sender='lead',
+                text='Depende, muitos vêm pela curiosidade mas conseguimos converter!',
+                created_at=yesterday + timedelta(minutes=3),
+            ),
+            Message(
+                id='sp3',
+                lead_id='stalled-prev-1',
+                sender='ai',
+                text='Se fizer sentido, posso montar uma prévia sem compromisso da Odonto Clean.',
+                created_at=yesterday + timedelta(minutes=4),
+            ),
+        ],
+    )
+    brain = BrainSettings(
+        id=1,
+        persona_prompt='Consultor',
+        problem_solved='Sites',
+        common_objections='',
+        handoff_triggers='orçamento',
+        templates=[],
+    )
+    msg_prev = choose_followup_message(stalled_preview, brain, silence_reason='sumiu_conversa')
+    assert 'prévia' in msg_prev.lower()
+
+    # 3. Build overview prioritizes 'sumiu_conversa' ahead of 'sem_resposta'
+    async with session_factory() as db:
+        lead_cold = Lead(
+            company_name='Clínica Sem Resposta',
+            niche='Clínica Odontológica',
+            city='Ilhéus, BA',
+            phone='5573999000033',
+            diagnostic='sem_site',
+            stage='abordado',
+            ai_active=True,
+            last_message_at=yesterday - timedelta(hours=10),
+        )
+        lead_warm = Lead(
+            company_name='Clínica Conversa Parada',
+            niche='Clínica Odontológica',
+            city='Itabuna, BA',
+            phone='5573999000044',
+            diagnostic='so_instagram',
+            stage='em_conversa_ia',
+            ai_active=True,
+            last_message_at=yesterday,
+        )
+        db.add_all([lead_cold, lead_warm])
+        await db.flush()
+        db.add_all(
+            [
+                Message(
+                    id='cold-1',
+                    lead_id=lead_cold.id,
+                    sender='ai',
+                    text='Olá! Vi a clínica no Maps.',
+                    created_at=yesterday - timedelta(hours=10),
+                ),
+                Message(
+                    id='warm-1',
+                    lead_id=lead_warm.id,
+                    sender='ai',
+                    text='Olá! Vi o Instagram.',
+                    created_at=yesterday - timedelta(minutes=5),
+                ),
+                Message(
+                    id='warm-2',
+                    lead_id=lead_warm.id,
+                    sender='lead',
+                    text='Boa tarde, depende bastante dos anúncios',
+                    created_at=yesterday - timedelta(minutes=3),
+                ),
+                Message(
+                    id='warm-3',
+                    lead_id=lead_warm.id,
+                    sender='ai',
+                    text='Entendi! E quem chega pelo Google já chama pronto?',
+                    created_at=yesterday,
+                ),
+            ]
+        )
+        await db.commit()
+        warm_id = lead_warm.id
+
+    async with AsyncClient(transport=transport, base_url='http://test') as client:
+        r_ov = await client.get('/api/v1/followups')
+        assert r_ov.status_code == 200
+        ready_cands = [c for c in r_ov.json()['candidates'] if c['status'] == 'ready']
+        assert len(ready_cands) >= 2
+        assert ready_cands[0]['lead_id'] == warm_id
+        assert ready_cands[0]['silence_reason'] == 'sumiu_conversa'
+
+    # 4. Evergreen/year-end timing: no 'neste mês' in opening templates; December prompt mentions turn-of-year
+    for rot in range(10):
+        opening = choose_first_message(
+            Lead(
+                id=f's-{rot}',
+                company_name='Clínica Teste Dezembro',
+                niche='Clínica Odontológica',
+                city='Itabuna, BA',
+                phone='5573999000055',
+                diagnostic='sem_site',
+            ),
+            [],
+            rot,
+        )
+        assert 'neste mês' not in opening.lower()
+
+    sys_prompt = build_system_prompt(stalled_preview, brain)
+    if datetime.now(timezone(timedelta(hours=-3))).month == 12:
+        assert 'SAZONALIDADE ATUAL (DEZEMBRO / VIRADA DE ANO)' in sys_prompt
+
+
+
 
 
 

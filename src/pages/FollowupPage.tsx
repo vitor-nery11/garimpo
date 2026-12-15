@@ -452,12 +452,20 @@ export function FollowupPage() {
       <div className="rounded-lg bg-[#202020] border border-[#2C2C2C] overflow-hidden">
         <div className="px-4 py-3 border-b border-[#2B2B2B] flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-1.5">
-            {(['all', 'sem_resposta', 'so_bot', 'sumiu_conversa'] as const).map((key) => {
+            {(['all', 'sumiu_conversa', 'sem_resposta', 'so_bot'] as const).map((key) => {
+              const countForReason =
+                key === 'all'
+                  ? candidates.filter((c) => statusFilter === 'all' || c.status === statusFilter).length
+                  : candidates.filter(
+                      (c) =>
+                        c.silenceReason === key &&
+                        (statusFilter === 'all' || c.status === statusFilter)
+                    ).length;
               const labels: Record<typeof key, string> = {
-                all: 'Todos os motivos',
-                sem_resposta: 'Sem resposta',
-                so_bot: 'Só robô respondeu',
-                sumiu_conversa: 'Sumiu na conversa',
+                all: `Todos os motivos (${countForReason})`,
+                sumiu_conversa: `Sumiu na conversa (${countForReason})`,
+                sem_resposta: `Sem resposta (${countForReason})`,
+                so_bot: `Só robô respondeu (${countForReason})`,
               };
               return (
                 <button

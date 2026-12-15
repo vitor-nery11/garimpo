@@ -1,4 +1,6 @@
+from datetime import datetime
 from typing import Sequence
+from zoneinfo import ZoneInfo
 
 from google.genai import types as genai_types
 
@@ -39,6 +41,16 @@ def build_system_prompt(
             '- NUNCA mencione "base de conhecimento", "documento" ou "RAG" ao cliente, nem copie o texto literalmente; adapte de forma natural em no máximo 2–3 frases curtas.\n'
         )
 
+    season_block = ''
+    if datetime.now(ZoneInfo('America/Sao_Paulo')).month == 12:
+        season_block = (
+            '\nSAZONALIDADE ATUAL (DEZEMBRO / VIRADA DE ANO):\n'
+            '- Estamos em dezembro; muitas clínicas e escritórios já estão desacelerando ou entrando em recesso.\n'
+            '- NUNCA pressione falando em "fechar este mês". Se o lead mencionar recesso, férias ou '
+            '"investimento só em janeiro/fevereiro", concorde com empatia e proponha aproveitar o momento '
+            'para deixar a prévia sem compromisso pronta, garantindo uma vitrine forte logo na virada de janeiro.\n'
+        )
+
     return (
         f'{brain.persona_prompt}\n\n'
         f'PROBLEMA QUE RESOLVEMOS:\n{brain.problem_solved}\n\n'
@@ -50,6 +62,7 @@ def build_system_prompt(
         f'- Cidade: {lead.city} ({lead.neighborhood})\n'
         f'- Diagnóstico do Site: {lead.diagnostic}\n'
         f'{rating_line}'
+        f'{season_block}'
         f'{rag_block}\n'
         'MÉTODO DE CONDUÇÃO — FECHAMENTO INVERTIDO:\n'
         '- NUNCA empurre venda, nunca faça pitch genérico nem liste benefícios sem o lead pedir.\n'

@@ -1,5 +1,7 @@
+from datetime import datetime
 import re
 from urllib.parse import urlparse
+from zoneinfo import ZoneInfo
 
 from app.models.lead import Lead
 
@@ -381,13 +383,18 @@ def choose_first_message(
             chosen = matching[sent_today % len(matching)]
             return render_first_message(chosen.get('content', ''), lead)
 
+        timing_phrase = (
+            'já pensando na virada de janeiro'
+            if datetime.now(ZoneInfo('America/Sao_Paulo')).month == 12
+            else 'nos próximos meses'
+        )
         fallbacks = (
             [
                 f'{greeting} Encontrei seu perfil aqui em {short_city} no Google e notei que ainda está sem site oficial vinculado. Hoje a maioria dos clientes chega por indicação mesmo?',
                 f'{greeting} Vi seu perfil no Google Maps aqui em {short_city} e notei que ainda está sem site próprio vinculado. Pergunta rápida sem compromisso: hoje você tem interesse em atrair mais contatos vindos do Google ou a agenda já está no limite?',
                 f'Oi, {short_name}! Pesquisando {niche_natural} em {short_city} encontrei seu perfil no Google, mas sem link de site próprio. Quem te acha pelo Google hoje já chama pronto pra agendar ou costuma chegar cheio de dúvidas?',
                 f'Olá, {short_name}, tudo certo? Vi seu perfil no Google Maps em {short_city} sem página oficial conectada. Hoje sua captação de novos clientes depende mais de indicação e redes sociais?',
-                f'Oi, {short_name}! Tudo bem? Notei no Google aqui de {short_city} que seu perfil ainda não tem um site oficial ligado a ele. Você já pensou em estruturar uma página rápida focada em trazer contatos direto pro WhatsApp?',
+                f'Oi, {short_name}! Tudo bem? Notei no Google aqui de {short_city} que seu perfil ainda não tem um site oficial ligado a ele. Você já pensou em deixar uma página rápida estruturada {timing_phrase} para trazer contatos direto pro WhatsApp?',
             ]
             if is_solo
             else [
@@ -395,7 +402,7 @@ def choose_first_message(
                 f'Olá! Vi {art} {short_name} no Google Maps aqui em {short_city} e notei que ainda não têm um site próprio ligado ao perfil. Pergunta rápida sem compromisso: hoje vocês têm interesse em atrair mais pedidos vindos do Google ou a agenda já está no limite?',
                 f'Oi, pessoal {prep_de} {short_name}! Pesquisando {niche_natural} em {short_city} encontrei o perfil de vocês no Google, mas sem site oficial vinculado. Hoje a maioria dos contatos chega por indicação e Instagram mesmo?',
                 f'Olá, tudo bem? Encontrei {art} {short_name} no Google em {short_city} e vi que o perfil ainda não leva para um site próprio. Quem encontra vocês pelo Google hoje já chega pronto pra agendar ou costuma tirar muitas dúvidas antes?',
-                f'Oi! Tudo certo por aí? Vi o perfil {prep_de} {short_name} aqui em {short_city} no Maps sem site conectado. Vocês têm buscado aumentar a captação de novos clientes pelo Google neste mês?',
+                f'Oi! Tudo certo por aí? Vi o perfil {prep_de} {short_name} aqui em {short_city} no Maps sem site conectado. Vocês têm planos de fortalecer a captação pelo Google {timing_phrase}?',
             ]
         )
         return fallbacks[rot_idx % len(fallbacks)]
