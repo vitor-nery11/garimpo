@@ -200,7 +200,7 @@ interface ApiConnectionConfig {
   alert_phone: string;
   search_provider: 'playwright' | 'google_places' | 'serper';
   search_api_key: string;
-  ai_provider: 'openai' | 'gemini';
+  ai_provider: 'openai' | 'gemini' | 'groq';
   ai_api_key: string;
 }
 

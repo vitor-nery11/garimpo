@@ -26,7 +26,7 @@ class ConnectionConfigSchema(BaseModel):
     alert_phone: str = '5573988323477'
     search_provider: Literal['playwright', 'google_places', 'serper'] = 'playwright'
     search_api_key: str = ''
-    ai_provider: Literal['openai', 'gemini'] = 'gemini'
+    ai_provider: Literal['openai', 'gemini', 'groq'] = 'gemini'
     ai_api_key: str = ''
 
 

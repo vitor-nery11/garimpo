@@ -28,7 +28,7 @@ logger = logging.getLogger('garimpo.ai_sdr')
 
 
 class AiSdrService:
-    """SDR intelligence powered by OpenAI or Google Gemini with Function Calling."""
+    """SDR intelligence powered by OpenAI, Google Gemini, or Groq (OpenAI-compatible) with Function Calling."""
 
     async def evaluate_conversation(
         self,
@@ -84,35 +84,106 @@ class AiSdrService:
             )
 
         settings = get_settings()
-        effective_key = api_key.strip() or (
-            settings.gemini_api_key if provider == 'gemini' else settings.openai_api_key
-        )
+        explicit_key = (api_key or '').strip()
+        gemini_key = (
+            explicit_key if provider == 'gemini' else ''
+        ) or settings.gemini_api_key.strip()
+        groq_key = (
+            explicit_key if provider == 'groq' else ''
+        ) or settings.groq_api_key.strip()
+        openai_key = (
+            explicit_key if provider == 'openai' else ''
+        ) or settings.openai_api_key.strip()
 
         rag_sources = [c.to_source_dict() for c in (retrieved_chunks or [])]
-
-        # Fallback rule-based trigger detection when API key is absent (dev/offline mode)
-        if not effective_key:
-            decision = self._offline_heuristic(lead=lead, history=history, brain=brain)
-            decision.rag_sources = rag_sources
-            return decision
-
         system_prompt = build_system_prompt(
             lead, brain, retrieved_chunks=retrieved_chunks
         )
 
         if provider == 'gemini':
-            decision = await self._call_gemini(
-                api_key=effective_key,
-                model=settings.gemini_model,
-                fallback_model=settings.gemini_fallback_model,
+            if gemini_key:
+                try:
+                    decision = await self._call_gemini(
+                        api_key=gemini_key,
+                        model=settings.gemini_model,
+                        fallback_model=settings.gemini_fallback_model,
+                        system_prompt=system_prompt,
+                        history=history,
+                    )
+                    decision.rag_sources = rag_sources
+                    return decision
+                except Exception as exc:
+                    if groq_key:
+                        logger.warning(
+                            'Gemini indisponível (%s). Acionando fallback Groq (%s)...',
+                            exc,
+                            settings.groq_model,
+                        )
+                        decision = await self._call_groq(
+                            api_key=groq_key,
+                            model=settings.groq_model,
+                            fallback_model=settings.groq_fallback_model,
+                            base_url=settings.groq_base_url,
+                            system_prompt=system_prompt,
+                            history=history,
+                        )
+                        decision.rag_sources = rag_sources
+                        return decision
+                    if openai_key:
+                        logger.warning(
+                            'Gemini indisponível (%s). Acionando fallback OpenAI (%s)...',
+                            exc,
+                            settings.openai_model,
+                        )
+                        decision = await self._call_openai(
+                            api_key=openai_key,
+                            model=settings.openai_model,
+                            system_prompt=system_prompt,
+                            history=history,
+                        )
+                        decision.rag_sources = rag_sources
+                        return decision
+                    raise
+
+            if groq_key:
+                decision = await self._call_groq(
+                    api_key=groq_key,
+                    model=settings.groq_model,
+                    fallback_model=settings.groq_fallback_model,
+                    base_url=settings.groq_base_url,
+                    system_prompt=system_prompt,
+                    history=history,
+                )
+                decision.rag_sources = rag_sources
+                return decision
+
+            decision = self._offline_heuristic(lead=lead, history=history, brain=brain)
+            decision.rag_sources = rag_sources
+            return decision
+
+        if provider == 'groq':
+            if not groq_key:
+                decision = self._offline_heuristic(lead=lead, history=history, brain=brain)
+                decision.rag_sources = rag_sources
+                return decision
+            decision = await self._call_groq(
+                api_key=groq_key,
+                model=settings.groq_model,
+                fallback_model=settings.groq_fallback_model,
+                base_url=settings.groq_base_url,
                 system_prompt=system_prompt,
                 history=history,
             )
             decision.rag_sources = rag_sources
             return decision
 
+        if not openai_key:
+            decision = self._offline_heuristic(lead=lead, history=history, brain=brain)
+            decision.rag_sources = rag_sources
+            return decision
+
         decision = await self._call_openai(
-            api_key=effective_key,
+            api_key=openai_key,
             model=settings.openai_model,
             system_prompt=system_prompt,
             history=history,
@@ -128,21 +199,142 @@ class AiSdrService:
         system_prompt: str,
         history: list[Message],
     ) -> AiDecision:
-        client = AsyncOpenAI(api_key=api_key)
+        return await self._call_openai_compatible(
+            provider_name='openai',
+            api_key=api_key,
+            candidate_models=[model],
+            system_prompt=system_prompt,
+            history=history,
+        )
+
+    async def _call_groq(
+        self,
+        *,
+        api_key: str,
+        model: str,
+        fallback_model: str,
+        base_url: str,
+        system_prompt: str,
+        history: list[Message],
+    ) -> AiDecision:
+        candidates: list[str] = []
+        for m in (
+            model,
+            fallback_model,
+            'openai/gpt-oss-120b',
+            'qwen/qwen3.8-27b',
+            'openai/gpt-oss-20b',
+        ):
+            if m and m not in candidates:
+                candidates.append(m)
+        return await self._call_openai_compatible(
+            provider_name='groq',
+            api_key=api_key,
+            base_url=base_url,
+            candidate_models=candidates,
+            system_prompt=system_prompt,
+            history=history,
+        )
+
+    async def _call_openai_compatible(
+        self,
+        *,
+        provider_name: str,
+        api_key: str,
+        candidate_models: list[str],
+        system_prompt: str,
+        history: list[Message],
+        base_url: str | None = None,
+    ) -> AiDecision:
+        client_kwargs: dict = {'api_key': api_key, 'timeout': 15.0, 'max_retries': 0}
+        if base_url:
+            client_kwargs['base_url'] = base_url
+        client = AsyncOpenAI(**client_kwargs)
+
         messages: list[dict[str, str]] = [{'role': 'system', 'content': system_prompt}]
         for role, text in merge_conversation_turns(history):
             messages.append(
                 {'role': 'user' if role == 'lead' else 'assistant', 'content': text}
             )
 
-        response = await client.chat.completions.create(
-            model=model,
-            messages=messages,  # type: ignore[arg-type]
-            tools=[HANDOFF_TOOL_SCHEMA, WRONG_CHANNEL_TOOL_SCHEMA],  # type: ignore[list-item]
-            tool_choice='auto',
-            temperature=0.4,
-            max_tokens=500,
-        )
+        response = None
+        used_model = candidate_models[0]
+        last_error: Exception | None = None
+
+        for candidate in candidate_models:
+            use_tools = True
+            use_reasoning_effort = provider_name == 'groq' and (
+                'gpt-oss' in candidate or 'qwen' in candidate
+            )
+            for _attempt in range(3):
+                try:
+                    req_kwargs: dict = {
+                        'model': candidate,
+                        'messages': messages,
+                        'temperature': 0.4,
+                        'max_tokens': 1200 if provider_name == 'groq' else 500,
+                    }
+                    if use_tools:
+                        req_kwargs['tools'] = [HANDOFF_TOOL_SCHEMA, WRONG_CHANNEL_TOOL_SCHEMA]
+                        req_kwargs['tool_choice'] = 'auto'
+                    if use_reasoning_effort:
+                        req_kwargs['reasoning_effort'] = (
+                            'none' if 'qwen' in candidate else 'low'
+                        )
+                    response = await client.chat.completions.create(**req_kwargs)
+                    used_model = candidate
+                    break
+                except Exception as exc:
+                    last_error = exc
+                    err_str = str(exc).upper()
+                    if use_reasoning_effort and 'REASONING' in err_str:
+                        logger.warning(
+                            '%s %s rejeitou reasoning_effort (%s). Tentando sem reasoning_effort...',
+                            provider_name,
+                            candidate,
+                            exc,
+                        )
+                        use_reasoning_effort = False
+                        continue
+                    if use_tools and 'TOOL_USE_FAILED' in err_str:
+                        logger.warning(
+                            '%s %s retornou tool_use_failed (%s). Tentando resposta sem tools...',
+                            provider_name,
+                            candidate,
+                            exc,
+                        )
+                        use_tools = False
+                        continue
+                    is_failover = isinstance(exc, (TimeoutError, asyncio.TimeoutError)) or any(
+                        token in err_str
+                        for token in (
+                            '429',
+                            'RATE_LIMIT',
+                            '503',
+                            '504',
+                            '404',
+                            'NOT_FOUND',
+                            'DECOMMISSIONED',
+                            'DEPRECATED',
+                            'TIMEOUT',
+                            'UNAVAILABLE',
+                            'OVERLOADED',
+                        )
+                    )
+                    if is_failover:
+                        logger.warning(
+                            '%s %s indisponível (%s). Trocando para fallback...',
+                            provider_name,
+                            candidate,
+                            exc,
+                        )
+                        break
+                    raise
+            if response is not None:
+                break
+
+        if response is None:
+            raise last_error or RuntimeError(f'Nenhum modelo {provider_name} respondeu.')
 
         choice = response.choices[0].message
         if choice.tool_calls:
@@ -156,8 +348,8 @@ class AiSdrService:
                             'Lead demonstrou interesse comercial e solicitou atendimento.',
                         ),
                         reason=args.get('motivo', 'interesse_detectado'),
-                        provider_used='openai',
-                        model_used=model,
+                        provider_used=provider_name,
+                        model_used=used_model,
                     )
                 if tool_call.function.name == 'alertar_canal_inadequado':
                     return AiDecision(
@@ -168,16 +360,16 @@ class AiSdrService:
                         ),
                         reason='canal_inadequado',
                         alternative_channel=args.get('canal_alternativo') or None,
-                        provider_used='openai',
-                        model_used=model,
+                        provider_used=provider_name,
+                        model_used=used_model,
                     )
 
         return AiDecision(
             action='reply',
             reply_text=sanitize_ai_reply(choice.content or '')
             or 'Perfeito! Posso te explicar como funciona em 2 minutinhos?',
-            provider_used='openai',
-            model_used=model,
+            provider_used=provider_name,
+            model_used=used_model,
         )
 
     async def _call_gemini(

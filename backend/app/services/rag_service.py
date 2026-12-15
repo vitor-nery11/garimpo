@@ -248,7 +248,7 @@ async def embed_texts(
     api_key: str = '',
 ) -> tuple[list[list[float]] | None, str]:
     """Generate semantic embeddings via Gemini or OpenAI, falling back cleanly to lexical mode."""
-    if not texts:
+    if not texts or provider == 'groq':
         return None, 'lexical'
 
     settings = get_settings()

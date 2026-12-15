@@ -2579,6 +2579,152 @@ async def test_rag_knowledge_base_crud_retrieval_niche_isolation_and_brain_simul
         assert r_wh_ts.status_code == 200
 
 
+@pytest.mark.asyncio
+async def test_gemini_failover_to_groq_and_direct_groq_provider(monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    from types import SimpleNamespace
+    from app.core.config import get_settings
+    from app.models.lead import BrainSettings, Lead, Message
+    from app.services.rag_service import embed_texts
+    from app.services.sdr import service as sdr_service_mod
+
+    gemini_calls: list[str] = []
+    groq_calls: list[dict] = []
+
+    class AlwaysQuotaGeminiModels:
+        async def generate_content(self, *, model, contents, config):
+            gemini_calls.append(model)
+            raise RuntimeError('429 RESOURCE_EXHAUSTED: quota exceeded')
+
+    class FakeGeminiClient:
+        def __init__(self, api_key: str, **kwargs):
+            self.aio = SimpleNamespace(models=AlwaysQuotaGeminiModels())
+
+    class FakeOpenAICompletions:
+        def __init__(self, base_url: str | None):
+            self.base_url = base_url
+
+        async def create(self, *, model, messages, **kwargs):
+            groq_calls.append(
+                {
+                    'base_url': self.base_url,
+                    'model': model,
+                    'has_tools': 'tools' in kwargs,
+                    'reasoning_effort': kwargs.get('reasoning_effort'),
+                }
+            )
+            if model == 'openai/gpt-oss-120b' and len(groq_calls) == 1:
+                raise RuntimeError('429 rate_limit_exceeded')
+            if len(groq_calls) >= 3:
+                return SimpleNamespace(
+                    choices=[
+                        SimpleNamespace(
+                            message=SimpleNamespace(
+                                content=None,
+                                tool_calls=[
+                                    SimpleNamespace(
+                                        function=SimpleNamespace(
+                                            name='transferir_para_humano',
+                                            arguments='{"resumo_contexto": "Clínica pediu proposta.", "motivo": "interesse_confirmado"}',
+                                        )
+                                    )
+                                ],
+                            )
+                        )
+                    ]
+                )
+            return SimpleNamespace(
+                choices=[
+                    SimpleNamespace(
+                        message=SimpleNamespace(
+                            content='*(Nota interna removida)*\n\nOlá! Posso te enviar a prévia hoje?',
+                            tool_calls=None,
+                        )
+                    )
+                ]
+            )
+
+    class FakeAsyncOpenAI:
+        def __init__(self, *, api_key: str, base_url: str | None = None, **kwargs):
+            self.api_key = api_key
+            self.chat = SimpleNamespace(completions=FakeOpenAICompletions(base_url))
+
+    monkeypatch.setattr(sdr_service_mod.genai, 'Client', FakeGeminiClient)
+    monkeypatch.setattr(sdr_service_mod, 'AsyncOpenAI', FakeAsyncOpenAI)
+    monkeypatch.setenv('GEMINI_API_KEY', 'fake-gemini-key')
+    monkeypatch.setenv('GROQ_API_KEY', 'fake-groq-key')
+    get_settings.cache_clear()
+
+    try:
+        svc = AiSdrService()
+        now = datetime.now(timezone.utc)
+        lead = Lead(
+            id='groq-test-1',
+            company_name='Clínica Sorriso Real',
+            niche='Clínica Odontológica',
+            city='Itabuna, BA',
+            phone='5573999112233',
+            diagnostic='so_instagram',
+        )
+        brain = BrainSettings(
+            id=1,
+            persona_prompt='Consultor B2B cordial',
+            problem_solved='Sites para clínicas',
+            common_objections='Já temos Instagram',
+            handoff_triggers='orçamento, prévia',
+            templates=[],
+        )
+        history = [
+            Message(id='g1', lead_id='groq-test-1', sender='ai', text='Oi!', created_at=now),
+            Message(
+                id='g2',
+                lead_id='groq-test-1',
+                sender='lead',
+                text='Como funciona essa prévia?',
+                created_at=now + timedelta(minutes=5),
+            ),
+        ]
+
+        # 1) Gemini hits 429 on every candidate -> automatically fails over to Groq (and cascades gpt-oss-120b -> qwen3.8-27b on 429)
+        decision = await svc.evaluate_conversation(
+            lead=lead,
+            history=history,
+            brain=brain,
+            provider='gemini',
+            api_key='fake-gemini-key',
+        )
+        assert len(gemini_calls) >= 2
+        assert groq_calls[0]['base_url'] == 'https://api.groq.com/openai/v1'
+        assert groq_calls[0]['reasoning_effort'] == 'low'
+        assert groq_calls[1]['reasoning_effort'] == 'none'
+        assert decision.action == 'reply'
+        assert decision.provider_used == 'groq'
+        assert decision.model_used == 'qwen/qwen3.8-27b'
+        assert decision.reply_text == 'Olá! Posso te enviar a prévia hoje?'
+
+        # 2) Direct provider='groq' supports Function Calling handoff
+        decision_handoff = await svc.evaluate_conversation(
+            lead=lead,
+            history=history,
+            brain=brain,
+            provider='groq',
+            api_key='',
+        )
+        assert decision_handoff.action == 'handoff'
+        assert decision_handoff.provider_used == 'groq'
+        assert decision_handoff.model_used == 'openai/gpt-oss-120b'
+
+        # 3) RAG embed_texts skips external embedding API when provider='groq'
+        vecs, emb_mode = await embed_texts(['texto teste'], provider='groq', api_key='fake-groq-key')
+        assert vecs is None
+        assert emb_mode == 'lexical'
+    finally:
+        monkeypatch.delenv('GEMINI_API_KEY', raising=False)
+        monkeypatch.delenv('GROQ_API_KEY', raising=False)
+        get_settings.cache_clear()
+
+
+
 
 
 

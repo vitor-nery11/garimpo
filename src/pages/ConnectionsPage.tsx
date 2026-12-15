@@ -393,19 +393,20 @@ export function ConnectionsPage() {
                   value={form.aiProvider}
                   onChange={(e) =>
                     updateForm({
-                      aiProvider: e.target.value as 'openai' | 'gemini',
+                      aiProvider: e.target.value as 'openai' | 'gemini' | 'groq',
                     })
                   }
                   className="w-full px-3 py-2 rounded-md bg-[#191919] border border-[#2F2F2F] text-[13px] text-[#EFEFEF] focus:outline-none focus:border-[#525252]"
                 >
                   <option value="openai">OpenAI (GPT-4o)</option>
                   <option value="gemini">Google Gemini</option>
+                  <option value="groq">Groq (GPT-OSS / Qwen3)</option>
                 </select>
               </div>
 
               <div className="sm:col-span-8 space-y-1">
                 <label className="block text-xs text-[#9B9A97]">
-                  API Key (OpenAI / Gemini)
+                  API Key (OpenAI / Gemini / Groq)
                 </label>
                 <div className="relative">
                   <input

@@ -138,7 +138,7 @@ export interface ConnectionConfig {
   alertPhone: string;
   searchProvider: 'playwright' | 'google_places' | 'serper';
   searchApiKey: string;
-  aiProvider: 'openai' | 'gemini';
+  aiProvider: 'openai' | 'gemini' | 'groq';
   aiApiKey: string;
 }
 

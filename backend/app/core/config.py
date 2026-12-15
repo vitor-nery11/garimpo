@@ -41,6 +41,10 @@ class Settings(BaseSettings):
     gemini_api_key: str = ''
     gemini_model: str = 'gemini-3.5-flash'
     gemini_fallback_model: str = 'gemini-3.6-flash'
+    groq_api_key: str = ''
+    groq_model: str = 'openai/gpt-oss-120b'
+    groq_fallback_model: str = 'qwen/qwen3.8-27b'
+    groq_base_url: str = 'https://api.groq.com/openai/v1'
 
     # Alerts & Locale
     alert_whatsapp_phone: str = ''
