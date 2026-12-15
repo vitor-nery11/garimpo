@@ -58,6 +58,7 @@ class BrainTestChatRequest(BaseModel):
     common_objections: str = ''
     handoff_triggers: str = ''
     messages: list[BrainTestMessage] = Field(..., min_length=1)
+    ai_provider: Literal['openai', 'gemini', 'groq'] | None = None
 
 
 class BrainTestChatResponse(BaseModel):

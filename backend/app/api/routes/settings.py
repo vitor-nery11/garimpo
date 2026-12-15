@@ -201,6 +201,11 @@ async def test_brain_chat(
         for idx, m in enumerate(payload.messages)
     ]
 
+    selected_provider = payload.ai_provider or conn.ai_provider
+    selected_api_key = (
+        conn.ai_api_key if selected_provider == conn.ai_provider else ''
+    )
+
     rag_query = next(
         (m.text for m in reversed(payload.messages) if m.sender == 'lead'), ''
     )
@@ -208,8 +213,8 @@ async def test_brain_chat(
         db,
         query=rag_query,
         niche=payload.niche,
-        provider=conn.ai_provider,
-        api_key=conn.ai_api_key,
+        provider=selected_provider,
+        api_key=selected_api_key,
         top_k=3,
     )
 
@@ -219,14 +224,14 @@ async def test_brain_chat(
             lead=simulated_lead,
             history=history,
             brain=simulated_brain,
-            provider=conn.ai_provider,
-            api_key=conn.ai_api_key,
+            provider=selected_provider,
+            api_key=selected_api_key,
             retrieved_chunks=retrieved_chunks,
         )
     except Exception as exc:
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f'Erro ao consultar a IA ({conn.ai_provider}): {exc}',
+            detail=f'Erro ao consultar a IA ({selected_provider}): {exc}',
         ) from exc
 
     return BrainTestChatResponse(

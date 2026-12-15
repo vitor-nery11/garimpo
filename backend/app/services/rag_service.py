@@ -75,6 +75,43 @@ DEFAULT_KNOWLEDGE_SEEDS: list[dict[str, str]] = [
         ),
     },
     {
+        'title': 'Oferta 1 (Agenda): Página + Agendamento Online + Lembrete WhatsApp',
+        'category': 'servico',
+        'niche_tag': '',
+        'content': (
+            'Oferta principal para negócios movidos a agenda (Dentistas, Estética, Salões, Barbearias, '
+            'Fisioterapeutas, Psicólogos e Nutricionistas):\n'
+            '- Vendemos RESULTADO, não "site": Página profissional + Agendamento online + Confirmação e '
+            'lembrete automático no WhatsApp um dia antes (menos horário vazio, menos faltas sem avisar '
+            'e atendimento automático mesmo à noite ou no domingo).\n'
+            '- Faixa de referência (uso interno — não enviar tabela solta no 1º contato nem dar preço fechado '
+            'no bot sem entender a dor): implantação entre R$ 1.200 e R$ 2.500 (50% início / 50% entrega) '
+            '+ mensalidade de R$ 100 a R$ 300 para suporte, ajustes e automação.\n'
+            '- Regra anti-ban e de foco: cada nicho recebe UMA oferta só. Nunca prometa vídeo ou rascunho '
+            'já pronto na primeira mensagem automatizada; ofereça montar uma prévia sem compromisso e '
+            'transborde para humano assim que o cliente aceitar.'
+        ),
+    },
+    {
+        'title': 'Playbook: Serviços Técnicos, Estética, Autônomos e Arquitetura',
+        'category': 'case',
+        'niche_tag': '',
+        'content': (
+            'Ângulos de dor e oferta certa por segmento:\n'
+            '- Estética, Salões e Barbearias (Oferta 1 — Agenda): foco em quem chama fora do horário '
+            '(à noite/domingo) e buracos na agenda por falta sem avisar.\n'
+            '- Fisioterapeutas, Psicólogos e Nutricionistas (Oferta 1 — Agenda): autônomos que respondem '
+            'tudo sozinhos; foco em economizar tempo marcando/remarcando consultas no WhatsApp.\n'
+            '- Prestadores de Serviço Técnico — ar-condicionado, elétrica, reformas, dedetização, chaveiro, '
+            'desentupidora (Oferta 2 — Orçamento): cliente busca no Google com urgência; página com galeria '
+            'de serviços realizados e botão/formulário de orçamento direto no WhatsApp.\n'
+            '- Arquitetos, Engenheiros e Designers (Oferta 2 — Portfólio): projetos hoje espalhados no '
+            'Instagram; portfólio em link único por categoria para enviar em propostas de alto ticket.\n'
+            '- Contabilidade (Oferta 2 — Autoridade): página objetiva com serviços (abertura, impostos, '
+            'folha) sem promessas exageradas.'
+        ),
+    },
+    {
         'title': 'Objeção: "Já tenho Instagram e Google Meu Negócio"',
         'category': 'objecao',
         'niche_tag': '',
@@ -123,12 +160,13 @@ DEFAULT_KNOWLEDGE_SEEDS: list[dict[str, str]] = [
         'category': 'case',
         'niche_tag': 'Advocacia',
         'content': (
-            'Cuidados e argumentos fortes para advogados e escritórios jurídicos:\n'
-            '- O Provimento da OAB exige sobriedade e caráter informativo (sem mercantilização ou '
-            'promessas agressivas de ganho de causa).\n'
-            '- Uma página institucional sóbria, rápida e bem estruturada no Google reforça autoridade '
-            'técnica, apresenta áreas de atuação com clareza e dá muito mais segurança para quem '
-            'pesquisa o nome do advogado/escritório antes de chamar no WhatsApp.'
+            'Cuidados e argumentos fortes para advogados e escritórios jurídicos (Provimento 205/2021 da OAB):\n'
+            '- Conteúdo estritamente informativo e sóbrio: apresente o profissional, inscrição na OAB, '
+            'áreas de atuação e contato — sem tom mercantilista.\n'
+            '- NUNCA prometa "mais clientes", "ganho de causa" ou resultado garantido, nem use símbolos/logo da OAB.\n'
+            '- Deixe claro que o advogado revisa e aprova todo o conteúdo antes de ir ao ar.\n'
+            '- Oferta focada (Oferta 2): página institucional sóbria e rápida no Google que reforça '
+            'credibilidade para quem pesquisa o nome do escritório antes de chamar no WhatsApp.'
         ),
     },
 ]

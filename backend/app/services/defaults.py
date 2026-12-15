@@ -75,9 +75,11 @@ async def get_or_create_brain_settings(db: AsyncSession) -> BrainSettings:
             ),
             problem_solved=(
                 'Ajudamos negócios locais e empresas de serviços a vender mais e ganhar eficiência '
-                'operacional com desenvolvimento de software: sites rápidos conectados ao Google para '
-                'captar clientes prontos no WhatsApp, sistemas web sob medida, agentes de IA e '
-                'automações que eliminam trabalho manual da equipe.'
+                'operacional com desenvolvimento de software e duas ofertas focadas (uma por nicho): '
+                '1) Página Profissional + Agendamento Online + Confirmação e Lembrete Automático no WhatsApp '
+                '(menos faltas e agenda cheia para clínicas, saúde, estética e barbearias); '
+                '2) Página Profissional / Portfólio de Alta Conversão no Google + sistemas sob medida e '
+                'automações de atendimento para escritórios, serviços técnicos e arquitetura.'
             ),
             common_objections=(
                 '- "Já tenho site": Valide na hora ("Que ótimo que já têm um site estruturado!") e abra os '

@@ -911,6 +911,7 @@ export const garimpoApi = {
     common_objections: string;
     handoff_triggers: string;
     messages: Array<{ sender: 'lead' | 'ai'; text: string }>;
+    ai_provider?: 'openai' | 'gemini' | 'groq';
   }) =>
     request<{
       action: 'reply' | 'handoff' | 'wrong_channel' | 'ignore' | 'close_polite';

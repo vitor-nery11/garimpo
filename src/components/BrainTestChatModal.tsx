@@ -47,6 +47,7 @@ export function BrainTestChatModal({
   } = useGarimpo();
 
   const [mode, setMode] = useState<SimulatorMode>('screen');
+  const [testProvider, setTestProvider] = useState<'default' | 'gemini' | 'groq'>('default');
   const [companyName, setCompanyName] = useState('Clínica Odonto Sorriso Vivo');
   const [niche, setNiche] = useState('Clínica Odontológica');
   const [city, setCity] = useState('São Paulo');
@@ -179,6 +180,7 @@ export function BrainTestChatModal({
           common_objections: brain.commonObjections,
           handoff_triggers: brain.handoffTriggers,
           messages: apiHistory,
+          ...(testProvider !== 'default' ? { ai_provider: testProvider } : {}),
         });
 
         setEngineBadge(
@@ -452,33 +454,74 @@ export function BrainTestChatModal({
           </div>
         </div>
 
-        {/* Mode Tabs */}
-        <div className="px-5 py-2 border-b border-[#2B2B2B] flex flex-wrap items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => setMode('screen')}
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
-              mode === 'screen'
-                ? 'bg-white/[0.09] text-[#EFEFEF]'
-                : 'text-[#8A8985] hover:text-[#EFEFEF] hover:bg-white/[0.04]'
-            }`}
-          >
-            <MessageSquare className="w-3.5 h-3.5" />
-            Chat simulado
-          </button>
+        {/* Mode Tabs & AI Provider Selector */}
+        <div className="px-5 py-2 border-b border-[#2B2B2B] flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setMode('screen')}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
+                mode === 'screen'
+                  ? 'bg-white/[0.09] text-[#EFEFEF]'
+                  : 'text-[#8A8985] hover:text-[#EFEFEF] hover:bg-white/[0.04]'
+              }`}
+            >
+              <MessageSquare className="w-3.5 h-3.5" />
+              Chat simulado
+            </button>
 
-          <button
-            type="button"
-            onClick={() => setMode('whatsapp')}
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
-              mode === 'whatsapp'
-                ? 'bg-white/[0.09] text-[#EFEFEF]'
-                : 'text-[#8A8985] hover:text-[#EFEFEF] hover:bg-white/[0.04]'
-            }`}
-          >
-            <Smartphone className="w-3.5 h-3.5" />
-            Testar no WhatsApp ({connectionConfig.alertPhone || 'Alerta pessoal'})
-          </button>
+            <button
+              type="button"
+              onClick={() => setMode('whatsapp')}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
+                mode === 'whatsapp'
+                  ? 'bg-white/[0.09] text-[#EFEFEF]'
+                  : 'text-[#8A8985] hover:text-[#EFEFEF] hover:bg-white/[0.04]'
+              }`}
+            >
+              <Smartphone className="w-3.5 h-3.5" />
+              Testar no WhatsApp ({connectionConfig.alertPhone || 'Alerta pessoal'})
+            </button>
+          </div>
+
+          {mode === 'screen' && (
+            <div
+              className="inline-flex items-center gap-1 p-0.5 rounded-md bg-[#191919] border border-[#2F2F2F]"
+              role="group"
+              aria-label="API de IA para o teste"
+            >
+              <span className="px-1.5 text-[11px] text-[#8A8985]">API:</span>
+              {(
+                [
+                  {
+                    id: 'default',
+                    label: `Padrão (${
+                      connectionConfig.aiProvider === 'groq'
+                        ? 'Groq'
+                        : connectionConfig.aiProvider === 'openai'
+                          ? 'OpenAI'
+                          : 'Gemini'
+                    })`,
+                  },
+                  { id: 'gemini', label: 'Gemini' },
+                  { id: 'groq', label: 'Groq' },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setTestProvider(opt.id)}
+                  className={`px-2 py-1 rounded text-[11px] font-medium transition-colors cursor-pointer ${
+                    testProvider === opt.id
+                      ? 'bg-[#2C2C2C] text-[#EFEFEF] shadow-sm'
+                      : 'text-[#8A8985] hover:text-[#EFEFEF]'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
 
         {/* Profile Bar */}

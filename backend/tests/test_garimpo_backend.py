@@ -313,6 +313,58 @@ async def test_brain_test_chat_endpoint(test_env):
         assert data2['action'] == 'handoff'
         assert data2['handoff_summary']
 
+        # Override ai_provider='groq' uses Groq without passing Gemini's stored ai_api_key
+        await client.put(
+            '/api/v1/settings/connections',
+            json={
+                'alert_phone': '5573988323477',
+                'search_provider': 'playwright',
+                'search_api_key': '',
+                'ai_provider': 'gemini',
+                'ai_api_key': 'gemini-only-key',
+            },
+        )
+        captured: dict[str, str] = {}
+        from app.api.routes import settings as settings_route_mod
+
+        orig_eval = settings_route_mod.AiSdrService.evaluate_conversation
+
+        async def spy_eval(self, **kwargs):
+            captured['provider'] = kwargs['provider']
+            captured['api_key'] = kwargs['api_key']
+            return AiDecision(
+                action='reply',
+                reply_text='Resposta simulada pela Groq!',
+                provider_used='groq',
+                model_used='openai/gpt-oss-120b',
+            )
+
+        settings_route_mod.AiSdrService.evaluate_conversation = spy_eval  # type: ignore[method-assign]
+        try:
+            r3 = await client.post(
+                '/api/v1/settings/brain/test-chat',
+                json={
+                    'company_name': 'Clínica Sorriso',
+                    'niche': 'Clínica Odontológica',
+                    'city': 'Salvador',
+                    'diagnostic': 'so_instagram',
+                    'persona_prompt': 'Consultor educado e objetivo.',
+                    'problem_solved': 'Sites focados em agendamento pelo Google.',
+                    'common_objections': '',
+                    'handoff_triggers': 'preço, orçamento',
+                    'ai_provider': 'groq',
+                    'messages': [
+                        {'sender': 'ai', 'text': 'Olá!'},
+                        {'sender': 'lead', 'text': 'Como funciona?'},
+                    ],
+                },
+            )
+            assert r3.status_code == 200
+            assert r3.json()['provider_used'] == 'groq'
+            assert captured == {'provider': 'groq', 'api_key': ''}
+        finally:
+            settings_route_mod.AiSdrService.evaluate_conversation = orig_eval  # type: ignore[method-assign]
+
 
 @pytest.mark.asyncio
 async def test_gemini_fallback_on_503(monkeypatch):
@@ -2229,17 +2281,28 @@ async def test_rag_knowledge_base_crud_retrieval_niche_isolation_and_brain_simul
         # 1. Seed starter knowledge cards (idempotent on second call)
         r_seed = await client.post('/api/v1/knowledge/seed-defaults')
         assert r_seed.status_code == 200
-        assert r_seed.json()['created_count'] == 6
+        assert r_seed.json()['created_count'] == 8
         assert r_seed.json()['skipped_count'] == 0
 
         r_seed_again = await client.post('/api/v1/knowledge/seed-defaults')
         assert r_seed_again.status_code == 200
         assert r_seed_again.json()['created_count'] == 0
-        assert r_seed_again.json()['skipped_count'] == 6
+        assert r_seed_again.json()['skipped_count'] == 8
 
         r_list = await client.get('/api/v1/knowledge')
         assert r_list.status_code == 200
-        assert len(r_list.json()) == 6
+        assert len(r_list.json()) == 8
+
+        r_oferta1 = await client.post(
+            '/api/v1/knowledge/search',
+            json={
+                'query': 'agendamento online lembrete automatico whatsapp faltas implantacao mensalidade',
+                'niche': 'Clínica de Estética',
+                'top_k': 3,
+            },
+        )
+        assert r_oferta1.status_code == 200
+        assert any('Oferta 1' in h['title'] for h in r_oferta1.json())
 
         r_who = await client.post(
             '/api/v1/knowledge/search',
@@ -2948,6 +3011,56 @@ async def test_stalled_conversation_followup_priority_deadend_bot_and_year_end_s
     sys_prompt = build_system_prompt(stalled_preview, brain)
     if datetime.now(timezone(timedelta(hours=-3))).month == 12:
         assert 'SAZONALIDADE ATUAL (DEZEMBRO / VIRADA DE ANO)' in sys_prompt
+    assert 'Provimento 205/2021 OAB' in sys_prompt
+
+    # 5. Pain-driven openings for expanded niches (no false video/ready-draft claims)
+    niche_samples = [
+        ('Estética Bela Pele', 'Clínica de Estética', 'so_instagram', ('noite', 'horário', 'falta')),
+        ('Dra. Ana Souza', 'Psicóloga', 'sem_site', ('tempo', 'agendamento', 'whatsapp')),
+        ('FrioSul Refrigeração', 'Ar-condicionado', 'so_instagram', ('orçamento', 'fotos', 'google')),
+        ('Studio Linha Arquitetura', 'Arquitetura', 'so_instagram', ('portfólio', 'instagram', 'projetos')),
+        ('Clínica Sorriso Itabuna', 'Clínica Odontológica', 'sem_site', ('faltar sem avisar', 'agendamento', 'horário')),
+        ('Patury Advogados', 'Escritório de Advocacia', 'so_instagram', ('pesquisa', 'áreas de atuação', 'oab')),
+        ('Contábil Sul', 'Escritório Contábil', 'sem_site', ('abertura de empresa', 'pesquisa', 'encontra')),
+    ]
+    for cname, niche_name, diag_val, keywords in niche_samples:
+        msgs_for_niche = [
+            choose_first_message(
+                Lead(
+                    id=f'n-{niche_name[:4]}',
+                    company_name=cname,
+                    niche=niche_name,
+                    city='Feira de Santana, BA',
+                    phone='5575999000099',
+                    diagnostic=diag_val,
+                ),
+                [],
+                rot,
+            )
+            for rot in range(4)
+        ]
+        joined = ' '.join(msgs_for_niche).lower()
+        assert 'vídeo de 1 minuto' not in joined
+        assert any(k in joined for k in keywords)
+        if 'advoc' in niche_name.lower():
+            assert 'mais clientes' not in joined
+            assert 'mais pedidos' not in joined
+
+    odonto_site_msg = choose_first_message(
+        Lead(
+            id='od-site-1',
+            company_name='Consultório Dra. Nathally',
+            niche='Clínica Odontológica',
+            city='Itabuna, BA',
+            phone='557333018311',
+            website_url='https://dranathallyrios.com/',
+            diagnostic='possui_site',
+        ),
+        [],
+        0,
+    )
+    assert 'lembrete automático' in odonto_site_msg.lower()
+    assert 'dranathallyrios.com' in odonto_site_msg
 
 
 
