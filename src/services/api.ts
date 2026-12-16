@@ -900,6 +900,19 @@ export const garimpoApi = {
       body: JSON.stringify({ phone }),
     }),
 
+  testBrainOpening: (payload: {
+    company_name: string;
+    niche: string;
+    city: string;
+    diagnostic: SiteDiagnostic;
+    variation_index?: number;
+    templates?: Array<{ id: string; label: string; content: string }>;
+  }) =>
+    request<{ opening_message: string }>('/settings/brain/test-opening', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
   testBrainChat: (payload: {
     company_name: string;
     niche: string;

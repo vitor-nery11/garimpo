@@ -52,6 +52,9 @@ def extract_message_text(data: dict) -> str:
     if isinstance(lst, dict) and isinstance(lst.get('title'), str):
         return lst['title']
 
+    if isinstance(msg.get('audioMessage'), dict) or isinstance(msg.get('pttMessage'), dict):
+        return '[Mensagem de áudio recebida]'
+
     return ''
 
 

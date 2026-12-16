@@ -77,7 +77,7 @@ const ACTIVE_ANTIBAN_SHIELDS = [
 ] as const;
 
 export function BrainPage() {
-  const { backendMode, authState, brainConfig, updateBrainConfig } = useGarimpo();
+  const { backendMode, authState, brainConfig, updateBrainConfig, refreshBrainConfig } = useGarimpo();
   const [brainTab, setBrainTab] = useState<'prompt' | 'rag'>('prompt');
   const [form, setForm] = useState<BrainConfig>(brainConfig);
   const [testModalOpen, setTestModalOpen] = useState(false);
@@ -92,6 +92,12 @@ export function BrainPage() {
     staleTime: 15000,
   });
   const activeRagCount = (knowledgeCountQuery.data ?? []).filter((d) => d.enabled).length;
+
+  useEffect(() => {
+    if (backendMode === 'api' && authState.authenticated) {
+      void refreshBrainConfig();
+    }
+  }, [backendMode, authState.authenticated, refreshBrainConfig]);
 
   useEffect(() => {
     setForm(brainConfig);

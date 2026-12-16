@@ -91,10 +91,10 @@ export function BrainTestChatModal({
     setPendingBurstSeconds(0);
   };
 
-  const openingPreview = useMemo(
-    () => renderOpeningMessage(brain, companyName, city, niche),
-    [brain, companyName, city, niche]
+  const [resolvedOpening, setResolvedOpening] = useState<string>(() =>
+    renderOpeningMessage(brain, companyName, city, niche)
   );
+  const openingPreview = resolvedOpening;
 
   const liveWaLead = useMemo(() => {
     if (waTestLeadId) {
@@ -107,17 +107,30 @@ export function BrainTestChatModal({
     return leads.find((l) => normalizeDigits(l.phone).endsWith(tail)) ?? null;
   }, [leads, waTestLeadId, waTargetPhone]);
 
+  const applyOpeningText = (text: string) => {
+    setResolvedOpening(text);
+    setMessages((prev) => {
+      if (prev.length === 1 && prev[0].sender === 'ai') {
+        return [{ ...prev[0], text }];
+      }
+      return prev;
+    });
+  };
+
   const resetConversation = (
     nextCompany = companyName,
     nextCity = city,
-    nextNiche = niche
+    nextNiche = niche,
+    nextDiag = diagnostic
   ) => {
     clearBurstTimers();
+    const fallbackOpening = renderOpeningMessage(brain, nextCompany, nextCity, nextNiche);
+    setResolvedOpening(fallbackOpening);
     setMessages([
       {
         id: `sim-init-${Date.now()}`,
         sender: 'ai',
-        text: renderOpeningMessage(brain, nextCompany, nextCity, nextNiche),
+        text: fallbackOpening,
         timeLabel: nowLabel(),
       },
     ]);
@@ -125,6 +138,25 @@ export function BrainTestChatModal({
     setErrorText(null);
     setDraft('');
     setEngineBadge(backendMode === 'api' ? 'Pronto (API)' : 'Simulação Local');
+
+    if (backendMode === 'api') {
+      void garimpoApi
+        .testBrainOpening({
+          company_name: nextCompany.trim() || 'Empresa Teste',
+          niche: nextNiche.trim() || 'Serviços Locais',
+          city: nextCity.trim() || 'São Paulo',
+          diagnostic: nextDiag,
+          templates: brain.templates,
+        })
+        .then((res) => {
+          if (res?.opening_message) {
+            applyOpeningText(res.opening_message);
+          }
+        })
+        .catch(() => {
+          // Keep fallbackOpening
+        });
+    }
   };
 
   useEffect(() => {
@@ -137,7 +169,17 @@ export function BrainTestChatModal({
     }
     return () => clearBurstTimers();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open]);
+  }, [open, brain.templates[0]?.content]);
+
+  useEffect(() => {
+    if (!open || mode !== 'screen') return;
+    if (messagesRef.current.length !== 1 || messagesRef.current[0]?.sender !== 'ai') return;
+    const t = window.setTimeout(() => {
+      resetConversation(companyName, city, niche, diagnostic);
+    }, 250);
+    return () => window.clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [companyName, niche, city, diagnostic]);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -290,7 +332,7 @@ export function BrainTestChatModal({
             {
               id: `sim-ai-${Date.now()}`,
               sender: 'ai',
-              text: `Entendi! Para ${niche} em ${city}, focamos em uma página rápida de uma tela só que gera confiança e leva direto pro WhatsApp. Faz sentido ver um exemplo?`,
+              text: `Posso montar uma prévia da página para ${companyName}, com seus serviços, depoimentos e um botão direto pro WhatsApp com respostas automáticas e agendamento. Sem compromisso: você só dá uma olhada e, se gostar, a gente separa uns 30 minutinhos pra eu te mostrar como funciona. Posso preparar?`,
               timeLabel: nowLabel(),
             },
           ]);

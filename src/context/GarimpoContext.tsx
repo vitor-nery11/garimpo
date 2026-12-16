@@ -111,6 +111,7 @@ interface GarimpoContextValue {
   // Brain
   brainConfig: BrainConfig;
   updateBrainConfig: (next: BrainConfig) => void;
+  refreshBrainConfig: () => Promise<BrainConfig | null>;
   // Connections
   connectionConfig: ConnectionConfig;
   updateConnectionConfig: (next: ConnectionConfig) => void;
@@ -752,6 +753,17 @@ export function GarimpoProvider({ children }: { children: ReactNode }) {
     [apiReady, pushToast]
   );
 
+  const refreshBrainConfig = useCallback(async () => {
+    if (!apiReady) return null;
+    try {
+      const fresh = await garimpoApi.getBrainSettings();
+      setBrainConfig(fresh);
+      return fresh;
+    } catch {
+      return null;
+    }
+  }, [apiReady]);
+
   const updateConnectionConfig = useCallback(
     (next: ConnectionConfig) => {
       setConnectionConfig(next);
@@ -936,6 +948,7 @@ export function GarimpoProvider({ children }: { children: ReactNode }) {
     deleteLead,
     brainConfig,
     updateBrainConfig,
+    refreshBrainConfig,
     connectionConfig,
     updateConnectionConfig,
     toggleWhatsappConnection,

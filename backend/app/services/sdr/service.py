@@ -15,6 +15,7 @@ from app.services.sdr.guards import (
     HANDOFF_TOOL_SCHEMA,
     WRONG_CHANNEL_HEURISTIC_PHRASES,
     WRONG_CHANNEL_TOOL_SCHEMA,
+    detect_audio_message,
     detect_ivr_commercial_option,
     detect_polite_rejection,
     is_away_or_wait_auto_reply,
@@ -51,6 +52,22 @@ class AiSdrService:
                 reply_text=goodbye_text,
                 reason=rej_reason,
                 provider_used='anti_ban_guard',
+                model_used='rule',
+            )
+
+        # 1b. Incoming WhatsApp audio message -> acknowledge politely and transfer to human
+        is_audio, audio_reply, audio_summary = detect_audio_message(
+            history,
+            allowed_start_time=brain.allowed_start_time,
+            allowed_end_time=brain.allowed_end_time,
+        )
+        if is_audio:
+            return AiDecision(
+                action='handoff',
+                reply_text=audio_reply,
+                handoff_summary=audio_summary,
+                reason='audio_recebido',
+                provider_used='audio_router',
                 model_used='rule',
             )
 
@@ -602,9 +619,10 @@ class AiSdrService:
         return AiDecision(
             action='reply',
             reply_text=(
-                f'Entendi! Para empresas de {lead.niche} em {lead.city}, estruturamos uma página '
-                'focada em aparecer no Google e levar o cliente direto para o WhatsApp. '
-                'Faz sentido te mostrar um exemplo?'
+                f'Posso montar uma prévia da página para {lead.company_name}, com seus serviços, '
+                'depoimentos e um botão direto pro WhatsApp com respostas automáticas e agendamento. '
+                'Sem compromisso: você só dá uma olhada e, se gostar, a gente separa uns 30 minutinhos '
+                'pra eu te mostrar como funciona. Posso preparar?'
             ),
             provider_used='offline_heuristic',
             model_used='heuristic',

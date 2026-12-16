@@ -131,13 +131,15 @@ DEFAULT_KNOWLEDGE_SEEDS: list[dict[str, str]] = [
         'category': 'servico',
         'niche_tag': '',
         'content': (
-            'Única oferta permitida pela IA antes do transbordo humano (fechamento com escolha concreta):\n'
+            'Única oferta permitida pela IA antes do transbordo humano (fechamento da prévia):\n'
             '- Ofereça montar uma prévia visual sem compromisso da solução alinhada à dor que o lead confirmou, '
-            'usando escolha concreta A ou B no final em vez de "Faz sentido?" (ex.: "Te mando um rascunho da '
-            'prévia aqui mesmo hoje, ou prefere marcar 10 min amanhã pra eu te mostrar funcionando?").\n'
+            'seguindo este modelo em vez de "Faz sentido?": "Posso montar uma prévia da página para a [empresa], '
+            'com seus serviços, depoimentos e um botão direto pro WhatsApp com respostas automáticas e agendamento. '
+            'Sem compromisso: você só dá uma olhada e, se gostar, a gente separa uns 30 minutinhos pra eu te mostrar '
+            'como funciona. Posso preparar?".\n'
             '- O cliente não paga nada para ver a prévia e não assume compromisso.\n'
             '- NUNCA diga que um vídeo ou rascunho já está pronto se não estiver, nem prometa envio de vídeo/PDF. '
-            'Se o lead aceitar a prévia ou escolher uma das opções ("pode mandar", "prefiro amanhã"), transferir '
+            'Se o lead aceitar a prévia ("pode preparar", "pode sim", "pode fazer"), transferir '
             'imediatamente para atendimento humano.'
         ),
     },
@@ -168,6 +170,55 @@ DEFAULT_KNOWLEDGE_SEEDS: list[dict[str, str]] = [
             '- Deixe claro que o advogado revisa e aprova todo o conteúdo antes de ir ao ar.\n'
             '- Oferta focada (Oferta 2): página institucional sóbria e rápida no Google que reforça '
             'credibilidade para quem pesquisa o nome do escritório antes de chamar no WhatsApp.'
+        ),
+    },
+    {
+        'title': 'FAQ: "Você é robô?" e Pedido de Atendimento Humano',
+        'category': 'faq',
+        'niche_tag': '',
+        'content': (
+            'Transparência sobre identidade virtual (Rebeca, assistente virtual da Virtus Solutions):\n'
+            '- Se perguntarem "você é robô?", "é IA?", "é pessoa de verdade?", "tô falando com máquina?" ou "é bot?": '
+            'responda com transparência e simpatia: "Sou a Rebeca, assistente virtual da Virtus Solutions. Cuido do '
+            'primeiro contato e, se você preferir falar com alguém da equipe, é só me dizer que eu chamo. Posso continuar '
+            'te explicando por aqui?"\n'
+            '- Se o cliente insistir ("quero falar com uma pessoa", "passa pra um atendente"): não tente reverter. '
+            'Responda de forma acolhedora que vai chamar alguém da equipe e já repassar o contexto para ele não '
+            'precisar repetir, e acione transferir_para_humano imediatamente.'
+        ),
+    },
+    {
+        'title': 'Objeção: "Já tenho agência" e "Agora não / mês que vem"',
+        'category': 'objecao',
+        'niche_tag': '',
+        'content': (
+            'Como conduzir objeções de parceiro atual e de timing sem pressionar:\n'
+            '- "Já tenho agência / social media / empresa de marketing": valide ("Que bom, ter parceiro ajuda muito!") '
+            'e faça 1 pergunta de escopo: "A agência cuida só do Instagram e dos anúncios, ou também do site e do '
+            'atendimento no WhatsApp? A gente costuma complementar o que a agência faz, não substituir."\n'
+            '  * Se responder "só redes sociais / anúncios": conecte a parte aberta oferecendo a prévia sem compromisso '
+            '("Posso montar uma prévia da página pra vocês, sem compromisso: você só dá uma olhada e, se gostar, '
+            'a gente separa uns 30 minutinhos pra eu te mostrar como funciona. Posso preparar?").\n'
+            '  * Se responder "cuida de tudo": recue com elegância ("Então vocês estão bem cobertos! Posso deixar meu '
+            'contato caso algo mude? Se um dia fizer sentido, é só chamar.").\n'
+            '- "Agora não / estou sem tempo / talvez depois / mês que vem": não force nem insista. '
+            'Pergunte com leveza: "Sem problema! Quando seria melhor eu te chamar: daqui a umas duas semanas ou no '
+            'mês que vem?". Quando o cliente indicar o período, confirme ("Combinado, te chamo [data]. Até lá!").'
+        ),
+    },
+    {
+        'title': 'FAQ: Preço, Orçamento e Horário de Retorno da Equipe',
+        'category': 'faq',
+        'niche_tag': '',
+        'content': (
+            'Como responder quando o cliente perguntar "quanto custa?", "qual o valor?", "preço", "orçamento" ou "é caro?":\n'
+            '- Nunca chute ou invente preço fechado sem o diagnóstico completo.\n'
+            '- Em horário comercial (08:30 às 18:00): diga "Boa pergunta! O valor depende do que vocês precisam, então '
+            'vou chamar alguém da equipe pra te passar certinho. Ele te responde por aqui ainda hoje, tudo bem?" e '
+            'acione transferir_para_humano passando no resumo tudo o que o cliente já contou.\n'
+            '- Fora do horário comercial (após 18:00 ou fim de semana): diga "Boa pergunta! O valor depende do que '
+            'vocês precisam, então vou pedir pra alguém da equipe te passar certinho. Como já é fora do horário, '
+            'respondemos amanhã a partir das 08:30. Pode ser?" e acione transferir_para_humano com o contexto.'
         ),
     },
 ]

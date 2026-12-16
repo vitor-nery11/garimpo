@@ -24,9 +24,9 @@ import type { FunnelStage } from '../types/garimpo';
 type ChatFilterTab = 'precisam_de_mim' | 'ia_conversando' | 'todos';
 
 const QUICK_REPLIES = [
-  'Olá! Aqui é o responsável pela Garimpo Digital. Vi que pediu valores — posso te enviar uma simulação de página pronta para o seu nicho?',
-  'Nosso prazo de entrega é de 7 dias úteis já com integração para seu WhatsApp e otimização para buscas no Google Maps.',
-  'Consigo te mostrar 2 exemplos reais de clientes agora. Prefere que eu mande por aqui ou fazemos uma call rápida de 10 min?',
+  'Olá! Aqui é o Vitor, da Virtus Solutions. Vi que pediu mais detalhes — posso preparar uma prévia da página para vocês verem sem compromisso?',
+  'Posso montar uma prévia da página com seus serviços, depoimentos e botão direto pro WhatsApp com respostas automáticas e agendamento. Sem compromisso: você só dá uma olhada e, se gostar, separamos uns 30 minutinhos pra eu te mostrar como funciona. Posso preparar?',
+  'Se preferir, posso enviar o link da prévia aqui mesmo hoje pra vocês avaliarem com calma.',
 ];
 
 function matchesFilterTab(

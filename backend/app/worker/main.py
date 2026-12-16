@@ -12,7 +12,7 @@ from sqlalchemy.orm import selectinload
 from app.core.config import get_settings
 from app.core.logging import configure_logging
 from app.db.session import AsyncSessionLocal
-from app.models.lead import Lead, Message
+from app.models.lead import DismissedProspect, Lead, Message
 from app.services.ai_sdr_service import AiSdrService
 from app.services.defaults import (
     get_or_create_brain_settings,
@@ -435,6 +435,28 @@ async def process_ready_debounces(
 
                 now = datetime.now(timezone.utc)
                 if decision.action == 'handoff':
+                    if decision.reply_text:
+                        await redis_service.mark_outgoing_message(
+                            lead.id, decision.reply_text
+                        )
+                        sent_ok = await evolution_service.send_text_message(
+                            lead.phone, decision.reply_text
+                        )
+                        if sent_ok:
+                            db.add(
+                                Message(
+                                    lead_id=lead.id,
+                                    sender='ai',
+                                    text=decision.reply_text,
+                                    created_at=now,
+                                )
+                            )
+                            await redis_service.increment_daily_stat('sent', 1)
+                            await redis_service.record_global_send()
+                            await redis_service.reset_circuit_failures()
+                            await redis_service.publish_event(
+                                'message_sent', {'lead_id': lead.id, 'sender': 'ai'}
+                            )
                     lead.ai_active = False
                     lead.stage = 'assumir_conversa'
                     lead.handoff_summary = decision.handoff_summary
@@ -516,6 +538,20 @@ async def process_ready_debounces(
                     lead.stage = 'sem_interesse'
                     lead.ai_active = False
                     lead.last_message_at = now
+                    if decision.reason in ('hard_optout', 'phone_source_optout'):
+                        existing_dismissed = await db.execute(
+                            select(DismissedProspect.id).where(
+                                DismissedProspect.phone == lead.phone
+                            )
+                        )
+                        if existing_dismissed.scalar_one_or_none() is None:
+                            db.add(
+                                DismissedProspect(
+                                    phone=lead.phone,
+                                    company_name=lead.company_name,
+                                    reason='opt_out_whatsapp',
+                                )
+                            )
                     await db.commit()
                     await redis_service.publish_event(
                         'lead_updated',

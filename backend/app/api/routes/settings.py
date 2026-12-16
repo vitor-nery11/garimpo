@@ -12,6 +12,8 @@ from app.schemas.settings import (
     BrainConfigSchema,
     BrainTestChatRequest,
     BrainTestChatResponse,
+    BrainTestOpeningRequest,
+    BrainTestOpeningResponse,
     BrainTestWhatsAppRequest,
     BrainTestWhatsAppResponse,
     ConnectionConfigSchema,
@@ -30,6 +32,7 @@ from app.services.prospecting_service import (
 )
 from app.services.rag_service import retrieve_relevant_chunks
 from app.services.redis_service import RedisService
+from app.worker.templates import choose_first_message
 
 router = APIRouter(tags=['Configurações & Conexões'])
 
@@ -246,6 +249,30 @@ async def test_brain_chat(
     )
 
 
+@router.post('/settings/brain/test-opening', response_model=BrainTestOpeningResponse)
+async def preview_brain_opening(
+    payload: BrainTestOpeningRequest,
+    db: AsyncSession = Depends(get_db),
+) -> BrainTestOpeningResponse:
+    brain = await get_or_create_brain_settings(db)
+    simulated_lead = Lead(
+        id='sim-opening',
+        company_name=payload.company_name.strip() or 'Empresa Teste',
+        niche=payload.niche.strip() or 'Serviços Locais',
+        city=payload.city.strip() or 'São Paulo',
+        phone='5500000000000',
+        diagnostic=payload.diagnostic,
+        stage='na_fila',
+        ai_active=True,
+    )
+    opening = choose_first_message(
+        simulated_lead,
+        payload.templates or brain.templates,
+        payload.variation_index,
+    )
+    return BrainTestOpeningResponse(opening_message=opening)
+
+
 @router.post('/settings/brain/test-whatsapp', response_model=BrainTestWhatsAppResponse)
 async def test_brain_whatsapp(
     payload: BrainTestWhatsAppRequest,
@@ -313,16 +340,7 @@ async def test_brain_whatsapp(
 
     opening = (payload.opening_message or '').strip()
     if not opening:
-        first_tpl = (
-            brain.templates[0].get('content', '')
-            if brain.templates
-            else 'Olá! Vi a {nome_empresa} em {cidade} e notei que vocês atuam com {nicho}. Podemos conversar?'
-        )
-        opening = (
-            first_tpl.replace('{nome_empresa}', lead.company_name)
-            .replace('{cidade}', lead.city)
-            .replace('{nicho}', lead.niche)
-        )
+        opening = choose_first_message(lead, brain.templates, 0)
 
     await redis_service.mark_outgoing_message(lead.id, opening)
     sent = await evolution_service.send_text_message(clean_phone, opening)

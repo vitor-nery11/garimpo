@@ -2281,17 +2281,17 @@ async def test_rag_knowledge_base_crud_retrieval_niche_isolation_and_brain_simul
         # 1. Seed starter knowledge cards (idempotent on second call)
         r_seed = await client.post('/api/v1/knowledge/seed-defaults')
         assert r_seed.status_code == 200
-        assert r_seed.json()['created_count'] == 8
+        assert r_seed.json()['created_count'] == 11
         assert r_seed.json()['skipped_count'] == 0
 
         r_seed_again = await client.post('/api/v1/knowledge/seed-defaults')
         assert r_seed_again.status_code == 200
         assert r_seed_again.json()['created_count'] == 0
-        assert r_seed_again.json()['skipped_count'] == 8
+        assert r_seed_again.json()['skipped_count'] == 11
 
         r_list = await client.get('/api/v1/knowledge')
         assert r_list.status_code == 200
-        assert len(r_list.json()) == 8
+        assert len(r_list.json()) == 11
 
         r_oferta1 = await client.post(
             '/api/v1/knowledge/search',
@@ -3042,7 +3042,7 @@ async def test_stalled_conversation_followup_priority_deadend_bot_and_year_end_s
         joined = ' '.join(msgs_for_niche).lower()
         assert 'vídeo de 1 minuto' not in joined
         assert 'sem site oficial' not in joined
-        assert all('vitor' in m.lower() and 'virtus solutions' in m.lower() for m in msgs_for_niche)
+        assert all('rebeca' in m.lower() and 'virtus solutions' in m.lower() for m in msgs_for_niche)
         assert any(k in joined for k in keywords)
         if 'advoc' in niche_name.lower():
             assert 'mais clientes' not in joined
@@ -3068,6 +3068,304 @@ async def test_stalled_conversation_followup_priority_deadend_bot_and_year_end_s
     )
     assert 'lembrete automático' in odonto_site_msg.lower()
     assert 'dranathallyrios.com' in odonto_site_msg
+
+
+@pytest.mark.asyncio
+async def test_rebeca_audio_handoff_phone_source_optout_blacklist_and_new_rag_cards(
+    test_env, monkeypatch
+):
+    from datetime import datetime, timezone
+    from zoneinfo import ZoneInfo
+    from sqlalchemy import select
+
+    from app.api.routes.webhooks import extract_message_text
+    from app.models.lead import DismissedProspect, Lead, Message
+    from app.services.evolution_service import EvolutionService
+    from app.services.sdr.guards import (
+        AUDIO_MESSAGE_MARKER,
+        detect_audio_message,
+        detect_polite_rejection,
+    )
+    from app.worker.main import process_ready_debounces
+    from app.worker.templates import choose_first_message
+
+    app = test_env['app']
+    session_factory = test_env['session_factory']
+    redis_service = test_env['redis_service']
+    transport = ASGITransport(app=app)
+
+    # 1. Webhook audio extraction (audioMessage and pttMessage)
+    assert extract_message_text({'message': {'audioMessage': {'ptt': True, 'seconds': 14}}}) == AUDIO_MESSAGE_MARKER
+    assert extract_message_text({'message': {'pttMessage': {'seconds': 8}}}) == AUDIO_MESSAGE_MARKER
+
+    # 2. detect_audio_message respects business hours vs after-hours
+    hist_audio = [
+        Message(lead_id='a1', sender='ai', text='Olá! Aqui é a Rebeca, assistente virtual da Virtus Solutions.'),
+        Message(lead_id='a1', sender='lead', text=AUDIO_MESSAGE_MARKER),
+    ]
+    brt = ZoneInfo('America/Sao_Paulo')
+    ok_day, reply_day, summary_day = detect_audio_message(
+        hist_audio,
+        allowed_start_time='08:30',
+        allowed_end_time='18:00',
+        now=datetime(2026, 12, 15, 14, 0, tzinfo=brt),
+    )
+    assert ok_day is True
+    assert reply_day is not None and 'ainda hoje' in reply_day
+    assert 'áudio' in summary_day.lower()
+
+    ok_night, reply_night, _ = detect_audio_message(
+        hist_audio,
+        allowed_start_time='08:30',
+        allowed_end_time='18:00',
+        now=datetime(2026, 12, 15, 20, 30, tzinfo=brt),
+    )
+    assert ok_night is True
+    assert reply_night is not None and 'amanhã a partir das 08:30' in reply_night
+
+    # 3. "Já tenho agência" is NOT prematurely closed so Rebeca can ask the complementary scope question
+    hist_agency = [
+        Message(lead_id='a2', sender='ai', text='Olá! Aqui é a Rebeca.'),
+        Message(lead_id='a2', sender='lead', text='Já tenho agência cuidando do marketing'),
+    ]
+    rej_agency, _, _ = detect_polite_rejection(hist_agency)
+    assert rej_agency is False
+
+    # 4. "Como conseguiu meu número?" returns honest Google-profile apology & phone_source_optout
+    hist_source = [
+        Message(lead_id='a3', sender='ai', text='Olá! Aqui é a Rebeca.'),
+        Message(lead_id='a3', sender='lead', text='Como conseguiu meu número?'),
+    ]
+    rej_src, reply_src, reason_src = detect_polite_rejection(hist_source)
+    assert rej_src is True
+    assert reason_src == 'phone_source_optout'
+    assert reply_src is not None and 'perfil público no google' in reply_src.lower()
+
+    # 5. Rebeca rating praise ONLY appears when rating >= 4.5 and reviews_count >= 8
+    lead_good_rating = Lead(
+        id='od-good',
+        company_name='Clínica Odonto Sorriso Vivo',
+        niche='Clínica Odontológica',
+        city='São Paulo, SP',
+        phone='5511999990001',
+        diagnostic='sem_site',
+        rating=4.9,
+        reviews_count=42,
+    )
+    lead_no_reviews = Lead(
+        id='od-none',
+        company_name='Clínica Odonto Sorriso Vivo',
+        niche='Clínica Odontológica',
+        city='São Paulo, SP',
+        phone='5511999990002',
+        diagnostic='sem_site',
+        rating=5.0,
+        reviews_count=0,
+    )
+    msg_good = choose_first_message(lead_good_rating, [], 0)
+    msg_none = choose_first_message(lead_no_reviews, [], 0)
+    assert 'rebeca' in msg_good.lower()
+    assert '😊' not in msg_good
+    assert '😊' not in (reply_day or '')
+    assert '😊' not in (reply_night or '')
+    assert 'com ótimas avaliações no google' in msg_good.lower()
+    assert 'ótimas avaliações' not in msg_none.lower()
+
+    from app.services.sdr.guards import sanitize_ai_reply
+    assert sanitize_ai_reply('Olá! Aqui é a Rebeca 😊 Tudo bem? 😅') == 'Olá! Aqui é a Rebeca Tudo bem?'
+
+    # 5b. Preview closing model in system prompt & RAG uses 30 minutinhos + Posso preparar?
+    from app.models.lead import BrainSettings
+    from app.services.sdr.prompts import build_system_prompt
+
+    prompt_preview = build_system_prompt(
+        lead_good_rating,
+        BrainSettings(
+            persona_prompt='Rebeca',
+            problem_solved='Sites e automações',
+            common_objections='Sem objeções',
+            handoff_triggers='pode preparar',
+        ),
+    )
+    assert '30 minutinhos pra eu te mostrar como funciona. Posso preparar?' in prompt_preview
+    assert '10 min amanhã' not in prompt_preview
+
+    # 5c. Every niche (including generic niches) & diagnostic MUST introduce Rebeca first
+    for diag in ('sem_site', 'so_instagram', 'possui_site'):
+        for cname, niche_name in (
+            ('Pet Shop AuAu', 'Pet Shop'),
+            ('Dra. Marina Silva | Psicóloga', 'Psicologia'),
+            ('Restaurante Sabor do Sul', 'Restaurante'),
+        ):
+            for rot in range(5):
+                m_open = choose_first_message(
+                    Lead(
+                        id=f'intro-{diag}-{niche_name[:3]}-{rot}',
+                        company_name=cname,
+                        niche=niche_name,
+                        city='Ilhéus, BA',
+                        phone='5573999990099',
+                        diagnostic=diag,
+                        website_url='https://exemplo.com.br' if diag == 'possui_site' else None,
+                    ),
+                    [],
+                    rot,
+                )
+                assert 'aqui é a rebeca, assistente virtual da virtus solutions' in m_open.lower(), (
+                    f'Missing Rebeca intro in {diag}/{niche_name}/{rot}: {m_open}'
+                )
+                assert m_open.lower().find('rebeca') < 90
+
+    # 6. End-to-end audio handoff & phone_source_optout blacklist via worker
+    sent_texts: list[tuple[str, str]] = []
+    sent_alerts: list[dict[str, str]] = []
+
+    async def fake_send_text(self, phone: str, text: str) -> bool:
+        sent_texts.append((phone, text))
+        return True
+
+    async def fake_send_alert(
+        self,
+        *,
+        alert_phone: str,
+        company_name: str,
+        lead_phone: str,
+        summary: str,
+    ) -> bool:
+        sent_alerts.append(
+            {
+                'alert_phone': alert_phone,
+                'company_name': company_name,
+                'lead_phone': lead_phone,
+                'summary': summary,
+            }
+        )
+        return True
+
+    monkeypatch.setattr(EvolutionService, 'send_text_message', fake_send_text)
+    monkeypatch.setattr(EvolutionService, 'send_hot_lead_alert', fake_send_alert)
+
+    async with session_factory() as db:
+        lead_audio = Lead(
+            company_name='Clínica Áudio Teste',
+            niche='Clínica Odontológica',
+            city='Ilhéus, BA',
+            phone='5573991112233',
+            diagnostic='sem_site',
+            stage='em_conversa_ia',
+            ai_active=True,
+        )
+        lead_optout = Lead(
+            company_name='Clínica OptOut Teste',
+            niche='Clínica Odontológica',
+            city='Ilhéus, BA',
+            phone='5573991112244',
+            diagnostic='sem_site',
+            stage='em_conversa_ia',
+            ai_active=True,
+        )
+        db.add_all([lead_audio, lead_optout])
+        await db.flush()
+        db.add_all(
+            [
+                Message(lead_id=lead_audio.id, sender='ai', text='Olá! Aqui é a Rebeca, assistente virtual da Virtus Solutions.'),
+                Message(lead_id=lead_optout.id, sender='ai', text='Olá! Aqui é a Rebeca, assistente virtual da Virtus Solutions.'),
+                Message(lead_id=lead_optout.id, sender='lead', text='Como conseguiu meu número?'),
+            ]
+        )
+        await db.commit()
+        audio_lead_id = lead_audio.id
+        optout_lead_id = lead_optout.id
+
+    # Simulate Evolution API webhook delivering an audio note
+    async with AsyncClient(transport=transport, base_url='http://test') as client:
+        r_opening = await client.post(
+            '/api/v1/settings/brain/test-opening',
+            json={
+                'company_name': 'Clínica Odonto Sorriso Vivo',
+                'niche': 'Clínica Odontológica',
+                'city': 'São Paulo',
+                'diagnostic': 'so_instagram',
+            },
+        )
+        assert r_opening.status_code == 200
+        opening_txt = r_opening.json()['opening_message']
+        assert 'rebeca' in opening_txt.lower()
+        assert 'virtus solutions' in opening_txt.lower()
+        assert '😊' not in opening_txt
+
+        r_wh = await client.post(
+            '/api/v1/webhooks/evolution',
+            json={
+                'event': 'messages.upsert',
+                'data': {
+                    'key': {
+                        'remoteJid': '5573991112233@s.whatsapp.net',
+                        'fromMe': False,
+                        'id': 'audio-msg-1',
+                    },
+                    'message': {'audioMessage': {'ptt': True, 'seconds': 11}},
+                },
+            },
+        )
+        assert r_wh.status_code == 200
+        assert r_wh.json()['status'] == 'buffered_for_ai'
+
+        # Seed and verify the 3 new RAG cards are retrievable
+        await client.post('/api/v1/knowledge/seed-defaults')
+        for query_txt, expected_title_part in [
+            ('você é robô ou pessoa de verdade bot ia', 'Você é robô'),
+            ('já tenho agência social media agora não mês que vem', 'Já tenho agência'),
+            ('quanto custa qual o valor preço orçamento', 'Preço, Orçamento'),
+        ]:
+            r_rag = await client.post(
+                '/api/v1/knowledge/search',
+                json={'query': query_txt, 'niche': 'Clínica Odontológica', 'top_k': 3},
+            )
+            assert r_rag.status_code == 200
+            assert any(expected_title_part in h['title'] for h in r_rag.json())
+
+    # Force both debounces ready immediately and run process_ready_debounces
+    from app.services.ai_sdr_service import AiSdrService
+
+    await redis_service.push_debounce_message(
+        audio_lead_id, AUDIO_MESSAGE_MARKER, debounce_seconds=0, max_wait_seconds=0, adaptive=False
+    )
+    await redis_service.push_debounce_message(
+        optout_lead_id, 'Como conseguiu meu número?', debounce_seconds=0, max_wait_seconds=0, adaptive=False
+    )
+    await process_ready_debounces(
+        session_factory=session_factory,
+        redis_service=redis_service,
+        evolution_service=EvolutionService(),
+        ai_service=AiSdrService(),
+        min_reply_gap_sec=0,
+    )
+
+    async with session_factory() as db:
+        refreshed_audio = await db.get(Lead, audio_lead_id)
+        refreshed_optout = await db.get(Lead, optout_lead_id)
+        dismissed_row = (
+            await db.execute(
+                select(DismissedProspect).where(DismissedProspect.phone == '5573991112244')
+            )
+        ).scalar_one_or_none()
+
+        assert refreshed_audio is not None
+        assert refreshed_audio.stage == 'assumir_conversa'
+        assert refreshed_audio.ai_active is False
+        assert 'áudio' in (refreshed_audio.handoff_summary or '').lower()
+
+        assert refreshed_optout is not None
+        assert refreshed_optout.stage == 'sem_interesse'
+        assert refreshed_optout.ai_active is False
+        assert dismissed_row is not None
+        assert dismissed_row.reason == 'opt_out_whatsapp'
+
+    assert any(p == '5573991112233' and 'recebi seu áudio' in t.lower() for p, t in sent_texts)
+    assert any(p == '5573991112244' and 'perfil público no google' in t.lower() for p, t in sent_texts)
+    assert any(a['lead_phone'] == '5573991112233' for a in sent_alerts)
+
 
 
 

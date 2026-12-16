@@ -1,8 +1,12 @@
+from datetime import datetime
 import re
 from dataclasses import dataclass, field
 from typing import Literal
+from zoneinfo import ZoneInfo
 
 from app.models.lead import Message
+
+AUDIO_MESSAGE_MARKER = '[Mensagem de áudio recebida]'
 
 
 @dataclass
@@ -23,8 +27,9 @@ HANDOFF_TOOL_SCHEMA = {
         'name': 'transferir_para_humano',
         'description': (
             'Acione esta função APENAS quando o cliente pedir explicitamente orçamento, valores, '
-            'proposta, reunião ou ligação, OU quando ele ACEITAR uma oferta de prévia/apresentação '
-            'que VOCÊ JÁ FEZ em uma mensagem anterior (ex: "pode sim", "pode fazer", "topo"). '
+            'proposta, reunião, ligação ou falar diretamente com uma pessoa/equipe humana, OU quando '
+            'ele ACEITAR uma oferta de prévia/apresentação que VOCÊ JÁ FEZ em uma mensagem anterior '
+            '(ex: "pode sim", "pode fazer", "topo"). '
             'NUNCA acione enquanto o cliente estiver levantando objeções ou dúvidas antes de aceitar a prévia.'
         ),
         'parameters': {
@@ -196,16 +201,44 @@ BOT_LOOP_ERROR_PHRASES = (
     'escolha uma opcao valida',
 )
 
+PHONE_SOURCE_PHRASES = (
+    'como conseguiu meu número',
+    'como conseguiu meu numero',
+    'como conseguiram meu número',
+    'como conseguiram meu numero',
+    'onde pegou meu número',
+    'onde pegou meu numero',
+    'onde pegaram meu número',
+    'onde pegaram meu numero',
+    'de onde pegou meu número',
+    'de onde pegou meu numero',
+    'de onde tiraram meu número',
+    'de onde tiraram meu numero',
+)
+
+PHONE_SOURCE_OPTOUT_REPLY = (
+    'O contato estava disponível no perfil público no Google. '
+    'Peço desculpas pelo incômodo, já removi seu número da nossa lista.'
+)
+
 HARD_OPTOUT_PHRASES = (
     'pare de mandar',
     'parar de mandar',
+    'para de me mandar',
+    'pare de me mandar',
     'não mandar mais',
     'nao mandar mais',
+    'sai da minha lista',
+    'não me chame mais',
+    'nao me chame mais',
     'remova meu número',
+    'remova meu numero',
     'remover meu número',
     'remover meu numero',
     'retire meu número',
+    'retire meu numero',
     'retirar meu número',
+    'retirar meu numero',
     'não me mande mais',
     'nao me mande mais',
     'vou denunciar',
@@ -224,8 +257,6 @@ POLITE_REJECTION_PHRASES = (
     'ja temos equipe responsavel',
     'já temos equipe de marketing',
     'ja temos equipe de marketing',
-    'já temos agência',
-    'ja temos agencia',
     'não temos interesse',
     'nao temos interesse',
     'não tenho interesse',
@@ -244,9 +275,9 @@ POLITE_REJECTION_PHRASES = (
 )
 
 POLITE_GOODBYE_VARIATIONS = (
-    'Perfeito, muito obrigado pelo retorno! Desejo muito sucesso por aí.',
-    'Combinado, agradeço muito pela atenção! Qualquer coisa no futuro, fico à disposição.',
-    'Sem problemas, obrigado por avisar! Ótima semana e sucesso por aí.',
+    'Tudo bem, obrigada pela atenção! Se um dia fizer sentido, é só me chamar por aqui.',
+    'Combinado, agradeço muito pela atenção! Se um dia fizer sentido, é só me chamar por aqui.',
+    'Sem problemas, obrigada por avisar! Desejo muito sucesso por aí.',
 )
 
 
@@ -255,16 +286,21 @@ _THOUGHT_LEAK_RE = re.compile(
     re.IGNORECASE,
 )
 
+_EMOJI_RE = re.compile(r'[\U0001F300-\U0001FAFF\u2600-\u27BF\uFE0F\u200D]+')
+
 
 def sanitize_ai_reply(text: str) -> str:
-    """Strip any leaked LLM internal thought / meta-commentary blocks before sending to WhatsApp."""
+    """Strip leaked LLM thought blocks and emojis before sending to WhatsApp."""
     cleaned = (text or '').strip()
     while True:
         updated = _THOUGHT_LEAK_RE.sub('', cleaned).strip()
         if updated == cleaned:
             break
         cleaned = updated
-    return cleaned
+    cleaned = _EMOJI_RE.sub('', cleaned)
+    cleaned = re.sub(r'[ \t]{2,}', ' ', cleaned)
+    cleaned = re.sub(r' +([.,!?])', r'\1', cleaned)
+    return cleaned.strip()
 
 
 def _extract_ivr_options(text: str) -> list[tuple[str, str]]:
@@ -348,6 +384,10 @@ def detect_polite_rejection(
     if not last_lead_text:
         return False, None, ''
 
+    # Lead asked how we got their number -> honest, polite apology + permanent opt-out
+    if any(phrase in last_lead_text for phrase in PHONE_SOURCE_PHRASES):
+        return True, PHONE_SOURCE_OPTOUT_REPLY, 'phone_source_optout'
+
     # Hard opt-out -> close silently, ZERO further messages!
     if any(phrase in last_lead_text for phrase in HARD_OPTOUT_PHRASES):
         return True, None, 'hard_optout'
@@ -377,6 +417,63 @@ def detect_polite_rejection(
         return True, goodbye, 'polite_rejection'
 
     return False, None, ''
+
+
+def _is_within_local_hours(
+    allowed_start: str,
+    allowed_end: str,
+    tz_name: str = 'America/Sao_Paulo',
+    now: datetime | None = None,
+) -> bool:
+    try:
+        current = now.astimezone(ZoneInfo(tz_name)) if now is not None else datetime.now(ZoneInfo(tz_name))
+    except Exception:
+        current = now or datetime.now()
+    if current.weekday() >= 5:
+        return False
+    try:
+        sh, sm = (int(p) for p in allowed_start.split(':'))
+        eh, em = (int(p) for p in allowed_end.split(':'))
+    except Exception:
+        return True
+    cur_m = current.hour * 60 + current.minute
+    return (sh * 60 + sm) <= cur_m <= (eh * 60 + em)
+
+
+def detect_audio_message(
+    history: list[Message],
+    *,
+    allowed_start_time: str = '08:30',
+    allowed_end_time: str = '18:00',
+    tz_name: str = 'America/Sao_Paulo',
+    now: datetime | None = None,
+) -> tuple[bool, str | None, str]:
+    """Detect incoming WhatsApp audio/voice notes so Rebeca acknowledges and hands off to a human."""
+    latest_burst = _trailing_lead_burst(history)
+    if not latest_burst:
+        return False, None, ''
+
+    marker_norm = AUDIO_MESSAGE_MARKER.lower()
+    has_audio = any(
+        marker_norm in (m.text or '').strip().lower()
+        for m in latest_burst
+    )
+    if not has_audio:
+        return False, None, ''
+
+    if _is_within_local_hours(allowed_start_time, allowed_end_time, tz_name=tz_name, now=now):
+        reply = (
+            'Recebi seu áudio! Vou pedir pra alguém da equipe te responder por aqui ainda hoje.'
+        )
+    else:
+        reply = (
+            f'Recebi seu áudio! Vou pedir pra alguém da equipe te responder por aqui amanhã a partir das {allowed_start_time}.'
+        )
+    summary = (
+        'Lead enviou mensagem de áudio no WhatsApp. Rebeca avisou que a equipe vai ouvir e responder.'
+    )
+    return True, reply, summary
+
 
 INSTANT_AUTO_GREETING_PHRASES = (
     'agradece seu contato',

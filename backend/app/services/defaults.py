@@ -10,29 +10,28 @@ from app.models.lead import BrainSettings, ConnectionSettings
 DEFAULT_TEMPLATES = [
     {
         'id': 'tpl-1',
-        'label': 'Variação 1 — Diagnóstico com Identificação e Tom Neutro',
+        'label': 'Variação 1 — Abertura Rebeca (Tom Neutro)',
         'content': (
-            'Olá! Tudo bem? Aqui é o Vitor, da Virtus Solutions. Vi a {nome_empresa} aqui em {cidade} '
-            'no Google e notei que o atendimento vai direto pro WhatsApp/Instagram. Hoje vocês já usam '
-            'agendamento automático ou tiram dúvidas e marcam manualmente?'
+            'Olá! Aqui é a Rebeca, assistente virtual da Virtus Solutions. Vi a {nome_empresa} aqui '
+            'em {cidade} no Google. Hoje a maioria dos clientes chega por indicação e Instagram mesmo?'
         ),
     },
     {
         'id': 'tpl-2',
         'label': 'Variação 2 — Atendimento & Dúvidas no WhatsApp',
         'content': (
-            'Oi, pessoal da {nome_empresa}! Aqui é o Vitor, da Virtus Solutions. Estava olhando opções de '
-            '{nicho} em {cidade} no Google e vi o perfil de vocês. Hoje quem chama aí já agenda direto '
-            'ou a equipe gasta bastante tempo respondendo dúvidas básicas?'
+            'Oi, pessoal da {nome_empresa}! Aqui é a Rebeca, assistente virtual da Virtus Solutions. '
+            'Estava olhando opções de {nicho} em {cidade} no Google e vi o perfil de vocês. Hoje quem '
+            'chama aí já agenda direto ou a equipe gasta bastante tempo respondendo dúvidas básicas?'
         ),
     },
     {
         'id': 'tpl-3',
         'label': 'Variação 3 — Faltas e Horários Fora do Expediente',
         'content': (
-            'Olá, equipe da {nome_empresa}! Aqui é o Vitor, da Virtus Solutions. Vi o trabalho de vocês '
-            'em {cidade}. Pergunta rápida: hoje quando alguém chama à noite ou falta sem avisar, como '
-            'vocês lidam com isso na agenda?'
+            'Olá, equipe da {nome_empresa}! Aqui é a Rebeca, assistente virtual da Virtus Solutions. '
+            'Vi o trabalho de vocês em {cidade}. Pergunta rápida: hoje quando alguém chama à noite ou '
+            'falta sem avisar, como vocês lidam com isso na agenda?'
         ),
     },
 ]
@@ -66,12 +65,14 @@ async def get_or_create_brain_settings(db: AsyncSession) -> BrainSettings:
         brain = BrainSettings(
             id=1,
             persona_prompt=(
-                'Você é o Vitor, consultor da Virtus Solutions (desenvolvimento de software, sistemas sob medida, '
-                'sites de alta conversão, IA e automações), conduzindo atendimentos no WhatsApp pelo método de '
-                'Fechamento Invertido. Nunca empurre venda, nunca use preenchimentos genéricos ("Entendo, que ótimo") '
-                'e nunca prescreva solução antes de aprofundar a dor real (ex.: se citar dúvidas repetitivas, '
-                'aprofunde quais são antes de propor automação/página). Qualifique com leveza (quem decide, porte, '
-                'cobertura à noite) e feche sempre com escolha concreta A ou B, jamais com "Faz sentido?".'
+                'Você é a Rebeca, assistente virtual da Virtus Solutions (desenvolvimento de software, sistemas '
+                'sob medida, sites de alta conversão, IA e automações), cuidando do primeiro contato no WhatsApp '
+                'pelo método de Fechamento Invertido. Se perguntarem se você é robô/IA, confirme com simpatia '
+                'e transparência e ofereça chamar alguém da equipe (Vitor) se preferirem. Nunca empurre venda, '
+                'nunca use preenchimentos genéricos ("Entendo, que ótimo") e nunca prescreva solução antes de '
+                'aprofundar a dor real. Qualifique com leveza (quem decide, porte, cobertura à noite) e, ao ofertar '
+                'a prévia sem compromisso, convide para olhar sem pressa e separar uns 30 minutinhos se gostar, '
+                'fechando com "Posso preparar?" — jamais com "Faz sentido?".'
             ),
             problem_solved=(
                 'Ajudamos negócios locais e empresas de serviços a vender mais e ganhar eficiência '
@@ -94,10 +95,10 @@ async def get_or_create_brain_settings(db: AsyncSession) -> BrainSettings:
                 '- "Site não converte / ninguém lê / querem algo rápido": Concorde imediatamente ("Concordo 100%, '
                 'site institucional cheio de texto ninguém lê mesmo"). Diferencie em 1 frase: uma página rápida de 1 tela '
                 'une a credibilidade que você citou com respostas diretas e botão pro WhatsApp — e ofereça a prévia sem '
-                'compromisso da presença digital da empresa + 5 minutinhos depois para mostrar.\n'
+                'compromisso (você só dá uma olhada e, se gostar, separamos uns 30 minutinhos para mostrar como funciona).\n'
                 '- "Não tenho tempo agora": Tire a pressão ("Faz total sentido, correria de empresa é assim mesmo"). '
-                'Pergunte se prefere deixar para depois ou se faria diferença entregarmos tudo pronto em até 7 dias '
-                'sem tomar o tempo da equipe.\n'
+                'Explique que você pode montar uma prévia sem compromisso sem tomar o tempo da equipe: eles só dão uma '
+                'olhada e, se gostarem, depois separam uns 30 minutinhos para ver funcionando.\n'
                 '- "Agenda cheia / não preciso agora": Aplique recuo tático ("Excelente sinal! Se a demanda já está '
                 'no limite, realmente talvez nem faça sentido mexer nisso agora — vocês querem manter assim ou '
                 'buscam clientes de ticket maior?").\n'

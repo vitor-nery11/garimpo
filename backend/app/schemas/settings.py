@@ -91,3 +91,16 @@ class BrainTestWhatsAppResponse(BaseModel):
     lead_id: str
     phone: str
     opening_message: str
+
+
+class BrainTestOpeningRequest(BaseModel):
+    company_name: str = Field(default='Clínica Odonto Sorriso Vivo', min_length=1, max_length=255)
+    niche: str = Field(default='Clínica Odontológica', min_length=1, max_length=120)
+    city: str = Field(default='São Paulo', min_length=1, max_length=120)
+    diagnostic: Literal['sem_site', 'so_instagram', 'possui_site'] = 'so_instagram'
+    variation_index: int = Field(default=0, ge=0, le=20)
+    templates: list[dict[str, str]] = Field(default_factory=list)
+
+
+class BrainTestOpeningResponse(BaseModel):
+    opening_message: str
