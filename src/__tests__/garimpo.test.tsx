@@ -2,6 +2,10 @@ import '@testing-library/jest-dom/vitest';
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { LoginScreen } from '../components/LoginScreen';
+import {
+  buildSalesFunnelAnalysis,
+  SalesFunnelChart,
+} from '../components/dashboard/SalesFunnelChart';
 import { BlacklistModal } from '../components/prospecting/BlacklistModal';
 import { DailyProspectingHistoryPanel } from '../components/prospecting/DailyProspectingHistoryPanel';
 import { TemperatureScoreBadge } from '../components/prospecting/ProspectingBadges';
@@ -291,5 +295,76 @@ describe('Garimpo frontend core', () => {
     });
     expect(hit.documentId).toBe('k-1');
     expect(hit.matchMode).toBe('hybrid');
+  });
+
+  it('maps commercial meeting and closed deal revenue fields on leads', () => {
+    const now = new Date().toISOString();
+    const lead = mapApiLead({
+      id: 'l-com-1',
+      company_name: 'Clínica Estética Modelo',
+      niche: 'Clínica de Estética',
+      city: 'Feira de Santana, BA',
+      neighborhood: 'Centro',
+      phone: '5575999000123',
+      diagnostic: 'so_instagram',
+      stage: 'proposta_fechado',
+      ai_active: false,
+      meeting_scheduled: true,
+      meeting_at: now,
+      deal_closed: true,
+      deal_value: 1950,
+      created_at: now,
+      messages: [],
+    });
+
+    expect(lead.meetingScheduled).toBe(true);
+    expect(lead.meetingAt).toBe(now);
+    expect(lead.dealClosed).toBe(true);
+    expect(lead.dealValue).toBe(1950);
+  });
+
+  it('computes stage-to-stage funnel conversion and renders SalesFunnelChart with bottleneck', () => {
+    const sampleStats = {
+      leadsExtractedToday: 28,
+      leadsCapturedToday: 28,
+      totalLeads: 180,
+      contactedLeadsCount: 173,
+      uncontactedLeadsCount: 7,
+      messagesSentToday: 28,
+      repliesReceivedToday: 11,
+      repliedLeadsCount: 54,
+      overallResponseRate: 31,
+      transferredToHumanCount: 12,
+      qualifiedLeadsCount: 53,
+      proposalLeadsCount: 4,
+      meetingsScheduledCount: 8,
+      closedDealsCount: 2,
+      totalRevenue: 4000,
+    };
+
+    const analysis = buildSalesFunnelAnalysis(sampleStats);
+    expect(analysis.steps.map((s) => s.label)).toEqual([
+      'Novo',
+      'Contatado',
+      'Qualificado',
+      'Reunião',
+      'Proposta',
+      'Fechado',
+    ]);
+    expect(analysis.steps[1].conversionFromPrev).toBe(96);
+    expect(analysis.steps[2].conversionFromPrev).toBe(31);
+    expect(analysis.biggestDropTransition?.fromLabel).toBe('Contatado');
+    expect(analysis.biggestDropTransition?.toLabel).toBe('Qualificado');
+    expect(analysis.biggestDropTransition?.lostCount).toBe(120);
+
+    const onOpenKanban = vi.fn();
+    render(<SalesFunnelChart stats={sampleStats} onOpenKanban={onOpenKanban} />);
+    expect(screen.getByText('Funil de vendas')).toBeInTheDocument();
+    expect(screen.getByText(/Maior perda: Contatado → Qualificado/i)).toBeInTheDocument();
+    expect(screen.getByText(/96% conversão/i)).toBeInTheDocument();
+    expect(screen.getByText(/31% conversão/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Abrir Kanban/i }));
+    expect(onOpenKanban).toHaveBeenCalledTimes(1);
   });
 });

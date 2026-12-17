@@ -12,6 +12,7 @@ from app.db.session import get_db
 from app.models.lead import Lead, Message
 from app.schemas.lead import (
     LeadAiToggle,
+    LeadCommercialUpdate,
     LeadOut,
     LeadStageUpdate,
     ManualMessageCreate,
@@ -249,6 +250,12 @@ async def list_leads(
                 handoff_summary=lead.handoff_summary,
                 dispatch_error=lead.dispatch_error,
                 dispatch_attempts=lead.dispatch_attempts,
+                followup_count=lead.followup_count,
+                last_followup_at=lead.last_followup_at,
+                meeting_scheduled=lead.meeting_scheduled,
+                meeting_at=lead.meeting_at,
+                deal_closed=lead.deal_closed,
+                deal_value=lead.deal_value,
                 rating=lead.rating,
                 reviews_count=lead.reviews_count,
                 last_message_at=lead.last_message_at,
@@ -329,6 +336,46 @@ async def toggle_lead_ai(
     await db.commit()
     await redis_service.publish_event(
         'lead_updated', {'lead_id': lead.id, 'ai_active': lead.ai_active}
+    )
+    return await _get_lead_or_404(db, lead_id)  # type: ignore[return-value]
+
+
+@router.patch('/{lead_id}/commercial', response_model=LeadOut)
+async def update_lead_commercial(
+    lead_id: str,
+    payload: LeadCommercialUpdate,
+    db: AsyncSession = Depends(get_db),
+    redis_service: RedisService = Depends(get_redis_service),
+) -> LeadOut:
+    lead = await _get_lead_or_404(db, lead_id)
+    fields_set = payload.model_fields_set
+
+    if 'meeting_scheduled' in fields_set and payload.meeting_scheduled is not None:
+        lead.meeting_scheduled = payload.meeting_scheduled
+        if not payload.meeting_scheduled:
+            lead.meeting_at = None
+    if 'meeting_at' in fields_set:
+        lead.meeting_at = payload.meeting_at
+        if payload.meeting_at is not None:
+            lead.meeting_scheduled = True
+
+    if 'deal_closed' in fields_set and payload.deal_closed is not None:
+        lead.deal_closed = payload.deal_closed
+        if payload.deal_closed and lead.stage not in ('proposta_fechado',):
+            lead.stage = 'proposta_fechado'
+            lead.ai_active = False
+    if 'deal_value' in fields_set:
+        lead.deal_value = payload.deal_value
+
+    await db.commit()
+    await redis_service.publish_event(
+        'lead_updated',
+        {
+            'lead_id': lead.id,
+            'meeting_scheduled': lead.meeting_scheduled,
+            'deal_closed': lead.deal_closed,
+            'deal_value': lead.deal_value,
+        },
     )
     return await _get_lead_or_404(db, lead_id)  # type: ignore[return-value]
 

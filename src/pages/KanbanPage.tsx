@@ -1,7 +1,9 @@
 import { useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  BadgeCheck,
   Bot,
+  CalendarCheck,
   Clock,
   GripVertical,
   MessageSquare,
@@ -258,6 +260,17 @@ function KanbanCard({
             </>
           )}
         </span>
+        {lead.meetingScheduled && (
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium bg-[#1E2D3D] text-[#7BB5E8]">
+            <CalendarCheck className="w-3 h-3" /> Reunião
+          </span>
+        )}
+        {lead.dealClosed && (
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium bg-[#1F3329] text-[#7CC49A]">
+            <BadgeCheck className="w-3 h-3" />
+            {lead.dealValue ? `R$ ${lead.dealValue.toLocaleString('pt-BR')}` : 'Fechado'}
+          </span>
+        )}
       </div>
 
       {lead.dispatchError && (

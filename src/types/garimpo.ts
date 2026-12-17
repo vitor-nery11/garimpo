@@ -40,6 +40,10 @@ export interface Lead {
   dispatchAttempts?: number;
   followupCount?: number;
   lastFollowupAt?: string;
+  meetingScheduled?: boolean;
+  meetingAt?: string;
+  dealClosed?: boolean;
+  dealValue?: number;
   createdAt?: string;
   messages: ChatMessage[];
   rating?: number;
@@ -146,8 +150,20 @@ export type BackendMode = 'api' | 'demo';
 
 export interface DailyStats {
   leadsExtractedToday: number;
+  leadsCapturedToday: number;
+  totalLeads: number;
+  contactedLeadsCount: number;
+  uncontactedLeadsCount: number;
   messagesSentToday: number;
   repliesReceivedToday: number;
+  repliedLeadsCount: number;
+  overallResponseRate: number;
+  transferredToHumanCount: number;
+  qualifiedLeadsCount: number;
+  proposalLeadsCount: number;
+  meetingsScheduledCount: number;
+  closedDealsCount: number;
+  totalRevenue: number;
 }
 
 export interface IntegrationErrors {

@@ -143,6 +143,10 @@ interface ApiLead {
   dispatch_attempts?: number;
   followup_count?: number;
   last_followup_at?: string | null;
+  meeting_scheduled?: boolean;
+  meeting_at?: string | null;
+  deal_closed?: boolean;
+  deal_value?: number | null;
   rating?: number | null;
   reviews_count?: number | null;
   last_message_at?: string | null;
@@ -225,10 +229,22 @@ export interface ApiDashboardResponse {
   };
   metrics: {
     leads_extracted_today: number;
+    leads_captured_today?: number;
+    total_leads?: number;
+    contacted_leads_count?: number;
+    uncontacted_leads_count?: number;
     messages_sent_today: number;
     replies_received_today: number;
+    replied_leads_count?: number;
     response_rate: number;
+    overall_response_rate?: number;
     hot_leads_count: number;
+    transferred_to_human_count?: number;
+    qualified_leads_count?: number;
+    proposal_leads_count?: number;
+    meetings_scheduled_count?: number;
+    closed_deals_count?: number;
+    total_revenue?: number;
   };
   hot_leads: ApiLead[];
   stage_counts: Record<string, number>;
@@ -536,6 +552,10 @@ export function mapApiLead(dto: ApiLead): Lead {
     dispatchAttempts: dto.dispatch_attempts ?? 0,
     followupCount: dto.followup_count ?? 0,
     lastFollowupAt: dto.last_followup_at ?? undefined,
+    meetingScheduled: dto.meeting_scheduled ?? false,
+    meetingAt: dto.meeting_at ?? undefined,
+    dealClosed: dto.deal_closed ?? false,
+    dealValue: dto.deal_value ?? undefined,
     createdAt: dto.created_at,
     rating: dto.rating ?? undefined,
     reviewsCount: dto.reviews_count ?? undefined,
@@ -848,6 +868,22 @@ export const garimpoApi = {
     const res = await request<ApiLead>(`/leads/${leadId}/ai`, {
       method: 'PATCH',
       body: JSON.stringify({ ai_active: aiActive }),
+    });
+    return mapApiLead(res);
+  },
+
+  updateLeadCommercial: async (
+    leadId: string,
+    payload: {
+      meeting_scheduled?: boolean;
+      meeting_at?: string | null;
+      deal_closed?: boolean;
+      deal_value?: number | null;
+    }
+  ) => {
+    const res = await request<ApiLead>(`/leads/${leadId}/commercial`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
     });
     return mapApiLead(res);
   },

@@ -46,6 +46,12 @@ class Lead(Base):
     last_followup_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    meeting_scheduled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    meeting_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    deal_closed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    deal_value: Mapped[float | None] = mapped_column(Float, nullable=True)
     rating: Mapped[float | None] = mapped_column(Float, nullable=True)
     reviews_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
     last_message_at: Mapped[datetime | None] = mapped_column(

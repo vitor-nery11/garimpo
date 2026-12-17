@@ -106,6 +106,15 @@ interface GarimpoContextValue {
   retryAllDlqLeads: () => Promise<void>;
   // Chat
   toggleLeadAi: (leadId: string) => void;
+  updateLeadCommercial: (
+    leadId: string,
+    next: {
+      meetingScheduled?: boolean;
+      meetingAt?: string | null;
+      dealClosed?: boolean;
+      dealValue?: number | null;
+    }
+  ) => Promise<void>;
   sendManualMessage: (leadId: string, text: string) => void;
   deleteLead: (leadId: string) => Promise<void>;
   // Brain
@@ -284,14 +293,83 @@ export function GarimpoProvider({ children }: { children: ReactNode }) {
 
   const dailyStats: DailyStats = useMemo(() => {
     if (apiReady && dashboardQuery.data) {
+      const m = dashboardQuery.data.metrics;
+      const totalFromStages = Object.values(dashboardQuery.data.stage_counts ?? {}).reduce(
+        (acc, v) => acc + v,
+        0
+      );
+      const uncontacted =
+        m.uncontacted_leads_count ?? dashboardQuery.data.stage_counts?.na_fila ?? 0;
+      const totalLeads = m.total_leads ?? totalFromStages;
       return {
-        leadsExtractedToday: dashboardQuery.data.metrics.leads_extracted_today,
-        messagesSentToday: dashboardQuery.data.metrics.messages_sent_today,
-        repliesReceivedToday: dashboardQuery.data.metrics.replies_received_today,
+        leadsExtractedToday: m.leads_extracted_today,
+        leadsCapturedToday: m.leads_captured_today ?? m.leads_extracted_today,
+        totalLeads,
+        contactedLeadsCount:
+          m.contacted_leads_count ?? Math.max(0, totalLeads - uncontacted),
+        uncontactedLeadsCount: uncontacted,
+        messagesSentToday: m.messages_sent_today,
+        repliesReceivedToday: m.replies_received_today,
+        repliedLeadsCount: m.replied_leads_count ?? 0,
+        overallResponseRate: m.overall_response_rate ?? m.response_rate,
+        transferredToHumanCount: m.transferred_to_human_count ?? m.hot_leads_count,
+        qualifiedLeadsCount:
+          m.qualified_leads_count ??
+          (dashboardQuery.data.stage_counts?.em_conversa_ia ?? 0) +
+            (dashboardQuery.data.stage_counts?.assumir_conversa ?? 0) +
+            (dashboardQuery.data.stage_counts?.proposta_fechado ?? 0),
+        proposalLeadsCount:
+          m.proposal_leads_count ??
+          (dashboardQuery.data.stage_counts?.proposta_fechado ?? 0),
+        meetingsScheduledCount: m.meetings_scheduled_count ?? 0,
+        closedDealsCount: m.closed_deals_count ?? 0,
+        totalRevenue: m.total_revenue ?? 0,
       };
     }
-    return demoStats;
-  }, [apiReady, dashboardQuery.data, demoStats]);
+    const todayKey = new Date().toLocaleDateString('pt-BR');
+    const capturedToday = leads.filter(
+      (l) => l.createdAt && new Date(l.createdAt).toLocaleDateString('pt-BR') === todayKey
+    ).length;
+    const uncontacted = leads.filter((l) => l.stage === 'na_fila').length;
+    const contacted = Math.max(0, leads.length - uncontacted);
+    const repliedCount = leads.filter((l) => l.messages.some((msg) => msg.sender === 'lead')).length;
+    const transferred = leads.filter(
+      (l) =>
+        l.stage === 'assumir_conversa' ||
+        l.stage === 'proposta_fechado' ||
+        Boolean(l.handoffSummary)
+    ).length;
+    const qualified = leads.filter(
+      (l) =>
+        l.stage === 'em_conversa_ia' ||
+        l.stage === 'assumir_conversa' ||
+        l.stage === 'proposta_fechado' ||
+        Boolean(l.handoffSummary) ||
+        Boolean(l.meetingScheduled) ||
+        Boolean(l.dealClosed)
+    ).length;
+    const proposal = leads.filter(
+      (l) => l.stage === 'proposta_fechado' || Boolean(l.dealClosed)
+    ).length;
+    const meetings = leads.filter((l) => Boolean(l.meetingScheduled)).length;
+    const closedLeads = leads.filter((l) => Boolean(l.dealClosed));
+    const revenue = closedLeads.reduce((acc, l) => acc + (l.dealValue ?? 0), 0);
+    return {
+      ...demoStats,
+      leadsCapturedToday: Math.max(demoStats.leadsExtractedToday, capturedToday),
+      totalLeads: leads.length,
+      contactedLeadsCount: contacted,
+      uncontactedLeadsCount: uncontacted,
+      repliedLeadsCount: repliedCount,
+      overallResponseRate: contacted > 0 ? Math.round((repliedCount / contacted) * 100) : 0,
+      transferredToHumanCount: transferred,
+      qualifiedLeadsCount: qualified,
+      proposalLeadsCount: proposal,
+      meetingsScheduledCount: meetings,
+      closedDealsCount: closedLeads.length,
+      totalRevenue: revenue,
+    };
+  }, [apiReady, dashboardQuery.data, demoStats, leads]);
 
   const integrationErrors: IntegrationErrors = useMemo(
     () => (apiReady ? mapApiIntegrationErrors(dashboardQuery.data?.errors) : EMPTY_ERRORS),
@@ -601,6 +679,68 @@ export function GarimpoProvider({ children }: { children: ReactNode }) {
       );
     }
   }, [apiReady, pushToast, queryClient]);
+
+  const updateLeadCommercial = useCallback(
+    async (
+      leadId: string,
+      next: {
+        meetingScheduled?: boolean;
+        meetingAt?: string | null;
+        dealClosed?: boolean;
+        dealValue?: number | null;
+      }
+    ) => {
+      if (apiReady) {
+        try {
+          await garimpoApi.updateLeadCommercial(leadId, {
+            ...(next.meetingScheduled !== undefined
+              ? { meeting_scheduled: next.meetingScheduled }
+              : {}),
+            ...(next.meetingAt !== undefined ? { meeting_at: next.meetingAt } : {}),
+            ...(next.dealClosed !== undefined ? { deal_closed: next.dealClosed } : {}),
+            ...(next.dealValue !== undefined ? { deal_value: next.dealValue } : {}),
+          });
+          await Promise.all([
+            queryClient.invalidateQueries({ queryKey: ['leads'] }),
+            queryClient.invalidateQueries({ queryKey: ['dashboard'] }),
+            queryClient.invalidateQueries({ queryKey: ['territory-coverage'] }),
+          ]);
+          pushToast('Resultado atualizado', 'Métricas do dashboard recalculadas.', 'success');
+        } catch (err) {
+          pushToast(
+            'Erro ao salvar resultado',
+            err instanceof Error ? err.message : 'Tente novamente.',
+            'warning'
+          );
+        }
+        return;
+      }
+
+      setDemoLeads((prev) =>
+        prev.map((lead) => {
+          if (lead.id !== leadId) return lead;
+          const nextClosed = next.dealClosed ?? lead.dealClosed;
+          return {
+            ...lead,
+            meetingScheduled: next.meetingScheduled ?? lead.meetingScheduled,
+            meetingAt:
+              next.meetingAt === null
+                ? undefined
+                : (next.meetingAt ?? lead.meetingAt),
+            dealClosed: nextClosed,
+            dealValue:
+              next.dealValue === null
+                ? undefined
+                : (next.dealValue ?? lead.dealValue),
+            stage: nextClosed ? 'proposta_fechado' : lead.stage,
+            aiActive: nextClosed ? false : lead.aiActive,
+          };
+        })
+      );
+      pushToast('Resultado atualizado (Demo)', 'Dashboard atualizado.', 'success');
+    },
+    [apiReady, pushToast, queryClient]
+  );
 
   const toggleLeadAi = useCallback(
     (leadId: string) => {
@@ -944,6 +1084,7 @@ export function GarimpoProvider({ children }: { children: ReactNode }) {
     retryLeadDispatch,
     retryAllDlqLeads,
     toggleLeadAi,
+    updateLeadCommercial,
     sendManualMessage,
     deleteLead,
     brainConfig,

@@ -43,6 +43,10 @@ class LeadOut(BaseModel):
     dispatch_attempts: int = 0
     followup_count: int = 0
     last_followup_at: datetime | None = None
+    meeting_scheduled: bool = False
+    meeting_at: datetime | None = None
+    deal_closed: bool = False
+    deal_value: float | None = None
     rating: float | None = None
     reviews_count: int | None = None
     last_message_at: datetime | None = None
@@ -56,6 +60,13 @@ class LeadStageUpdate(BaseModel):
 
 class LeadAiToggle(BaseModel):
     ai_active: bool
+
+
+class LeadCommercialUpdate(BaseModel):
+    meeting_scheduled: bool | None = None
+    meeting_at: datetime | None = None
+    deal_closed: bool | None = None
+    deal_value: float | None = Field(default=None, ge=0)
 
 
 class ManualMessageCreate(BaseModel):
@@ -75,10 +86,22 @@ class WorkerStatusOut(BaseModel):
 
 class DailyMetricsOut(BaseModel):
     leads_extracted_today: int
+    leads_captured_today: int = 0
+    total_leads: int = 0
+    contacted_leads_count: int = 0
+    uncontacted_leads_count: int = 0
     messages_sent_today: int
     replies_received_today: int
+    replied_leads_count: int = 0
     response_rate: int
+    overall_response_rate: int = 0
     hot_leads_count: int
+    transferred_to_human_count: int = 0
+    qualified_leads_count: int = 0
+    proposal_leads_count: int = 0
+    meetings_scheduled_count: int = 0
+    closed_deals_count: int = 0
+    total_revenue: float = 0.0
 
 
 class IntegrationErrorsOut(BaseModel):

@@ -8,8 +8,20 @@ import type {
 
 export const INITIAL_DAILY_STATS: DailyStats = {
   leadsExtractedToday: 0,
+  leadsCapturedToday: 0,
+  totalLeads: 0,
+  contactedLeadsCount: 0,
+  uncontactedLeadsCount: 0,
   messagesSentToday: 0,
   repliesReceivedToday: 0,
+  repliedLeadsCount: 0,
+  overallResponseRate: 0,
+  transferredToHumanCount: 0,
+  qualifiedLeadsCount: 0,
+  proposalLeadsCount: 0,
+  meetingsScheduledCount: 0,
+  closedDealsCount: 0,
+  totalRevenue: 0,
 };
 
 export const INITIAL_LEADS: Lead[] = [];

@@ -1,12 +1,15 @@
+from datetime import datetime, time, timezone
+from zoneinfo import ZoneInfo
+
 from fastapi import APIRouter, Depends
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.api.deps import get_evolution_service, get_redis_service
 from app.core.config import get_settings
 from app.db.session import get_db
-from app.models.lead import Lead
+from app.models.lead import Lead, Message
 from app.schemas.lead import (
     DailyMetricsOut,
     DashboardOut,
@@ -66,6 +69,109 @@ async def get_dashboard(
     evolution_errors_today = await redis_service.get_daily_stat('evolution_errors')
     response_rate = round((replies_today / sent_today) * 100) if sent_today > 0 else 0
 
+    tz = ZoneInfo(settings.timezone)
+    now_local = datetime.now(tz)
+    start_today_utc = datetime.combine(
+        now_local.date(), time.min, tzinfo=tz
+    ).astimezone(timezone.utc)
+
+    total_leads = sum(stage_counts.values())
+    uncontacted_leads_count = stage_counts.get('na_fila', 0)
+    contacted_leads_count = max(0, total_leads - uncontacted_leads_count)
+
+    leads_captured_today = int(
+        (
+            await db.execute(
+                select(func.count(Lead.id)).where(Lead.created_at >= start_today_utc)
+            )
+        ).scalar()
+        or 0
+    )
+    replied_leads_count = int(
+        (
+            await db.execute(
+                select(func.count(func.distinct(Message.lead_id))).where(
+                    Message.sender == 'lead'
+                )
+            )
+        ).scalar()
+        or 0
+    )
+    overall_response_rate = (
+        round((replied_leads_count / contacted_leads_count) * 100)
+        if contacted_leads_count > 0
+        else 0
+    )
+    transferred_to_human_count = int(
+        (
+            await db.execute(
+                select(func.count(Lead.id)).where(
+                    or_(
+                        Lead.stage.in_(('assumir_conversa', 'proposta_fechado')),
+                        Lead.handoff_summary.is_not(None),
+                    )
+                )
+            )
+        ).scalar()
+        or 0
+    )
+    qualified_leads_count = int(
+        (
+            await db.execute(
+                select(func.count(Lead.id)).where(
+                    or_(
+                        Lead.stage.in_(
+                            ('em_conversa_ia', 'assumir_conversa', 'proposta_fechado')
+                        ),
+                        Lead.handoff_summary.is_not(None),
+                        Lead.meeting_scheduled.is_(True),
+                        Lead.deal_closed.is_(True),
+                    )
+                )
+            )
+        ).scalar()
+        or 0
+    )
+    proposal_leads_count = int(
+        (
+            await db.execute(
+                select(func.count(Lead.id)).where(
+                    or_(
+                        Lead.stage == 'proposta_fechado',
+                        Lead.deal_closed.is_(True),
+                    )
+                )
+            )
+        ).scalar()
+        or 0
+    )
+    meetings_scheduled_count = int(
+        (
+            await db.execute(
+                select(func.count(Lead.id)).where(Lead.meeting_scheduled.is_(True))
+            )
+        ).scalar()
+        or 0
+    )
+    closed_deals_count = int(
+        (
+            await db.execute(
+                select(func.count(Lead.id)).where(Lead.deal_closed.is_(True))
+            )
+        ).scalar()
+        or 0
+    )
+    total_revenue = float(
+        (
+            await db.execute(
+                select(func.coalesce(func.sum(Lead.deal_value), 0.0)).where(
+                    Lead.deal_closed.is_(True)
+                )
+            )
+        ).scalar()
+        or 0.0
+    )
+
     # Cache WhatsApp status in Redis for 15s to avoid hitting Evolution API on every poll
     cached_wa = await redis_service.get_cached_wa_status()
     if cached_wa is not None and 'connected' in cached_wa:
@@ -94,10 +200,22 @@ async def get_dashboard(
 
     metrics = DailyMetricsOut(
         leads_extracted_today=extracted_today,
+        leads_captured_today=leads_captured_today,
+        total_leads=total_leads,
+        contacted_leads_count=contacted_leads_count,
+        uncontacted_leads_count=uncontacted_leads_count,
         messages_sent_today=sent_today,
         replies_received_today=replies_today,
+        replied_leads_count=replied_leads_count,
         response_rate=response_rate,
+        overall_response_rate=overall_response_rate,
         hot_leads_count=stage_counts.get('assumir_conversa', 0),
+        transferred_to_human_count=transferred_to_human_count,
+        qualified_leads_count=qualified_leads_count,
+        proposal_leads_count=proposal_leads_count,
+        meetings_scheduled_count=meetings_scheduled_count,
+        closed_deals_count=closed_deals_count,
+        total_revenue=round(total_revenue, 2),
     )
 
     errors = IntegrationErrorsOut(

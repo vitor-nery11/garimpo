@@ -3367,6 +3367,104 @@ async def test_rebeca_audio_handoff_phone_source_optout_blacklist_and_new_rag_ca
     assert any(a['lead_phone'] == '5573991112233' for a in sent_alerts)
 
 
+@pytest.mark.asyncio
+async def test_dashboard_kpis_and_commercial_outcomes_endpoint(test_env):
+    from datetime import datetime, timedelta, timezone
+    from app.models.lead import Lead, Message
+
+    app = test_env['app']
+    session_factory = test_env['session_factory']
+    transport = ASGITransport(app=app)
+    now = datetime.now(timezone.utc)
+
+    async with session_factory() as db:
+        l_queue = Lead(
+            company_name='Lead Na Fila',
+            niche='Clínica de Estética',
+            city='Feira de Santana, BA',
+            phone='5575999000001',
+            stage='na_fila',
+            created_at=now,
+        )
+        l_old_abordado = Lead(
+            company_name='Lead Antigo Sem Resposta',
+            niche='Clínica de Estética',
+            city='Feira de Santana, BA',
+            phone='5575999000002',
+            stage='abordado',
+            created_at=now - timedelta(days=3),
+        )
+        l_handoff = Lead(
+            company_name='Lead Transferido Reunião',
+            niche='Clínica de Estética',
+            city='Feira de Santana, BA',
+            phone='5575999000003',
+            stage='assumir_conversa',
+            ai_active=False,
+            handoff_summary='Pediu orçamento e marcou reunião.',
+            created_at=now,
+        )
+        l_closed = Lead(
+            company_name='Lead Fechado Contrato',
+            niche='Clínica Odontológica',
+            city='Ilhéus, BA',
+            phone='5573999000004',
+            stage='proposta_fechado',
+            ai_active=False,
+            handoff_summary='Aceitou prévia e fechou contrato.',
+            created_at=now - timedelta(days=2),
+        )
+        db.add_all([l_queue, l_old_abordado, l_handoff, l_closed])
+        await db.flush()
+        db.add_all(
+            [
+                Message(lead_id=l_handoff.id, sender='lead', text='Quero marcar uma call!'),
+                Message(lead_id=l_closed.id, sender='lead', text='Fechado!'),
+            ]
+        )
+        await db.commit()
+        handoff_id = l_handoff.id
+        closed_id = l_closed.id
+
+    async with AsyncClient(transport=transport, base_url='http://test') as client:
+        # Mark meeting on l_handoff and closed revenue on l_closed
+        r_m = await client.patch(
+            f'/api/v1/leads/{handoff_id}/commercial',
+            json={
+                'meeting_scheduled': True,
+                'meeting_at': (now + timedelta(days=1)).isoformat(),
+            },
+        )
+        assert r_m.status_code == 200
+        assert r_m.json()['meeting_scheduled'] is True
+
+        r_c = await client.patch(
+            f'/api/v1/leads/{closed_id}/commercial',
+            json={'deal_closed': True, 'deal_value': 2450.5},
+        )
+        assert r_c.status_code == 200
+        assert r_c.json()['deal_closed'] is True
+        assert r_c.json()['deal_value'] == 2450.5
+
+        r_dash = await client.get('/api/v1/dashboard')
+        assert r_dash.status_code == 200
+        metrics = r_dash.json()['metrics']
+
+        assert metrics['total_leads'] == 4
+        assert metrics['leads_captured_today'] == 2
+        assert metrics['contacted_leads_count'] == 3
+        assert metrics['uncontacted_leads_count'] == 1
+        assert metrics['replied_leads_count'] == 2
+        assert metrics['overall_response_rate'] == 67
+        assert metrics['transferred_to_human_count'] == 2
+        assert metrics['qualified_leads_count'] == 2
+        assert metrics['proposal_leads_count'] == 1
+        assert metrics['meetings_scheduled_count'] == 1
+        assert metrics['closed_deals_count'] == 1
+        assert metrics['total_revenue'] == 2450.5
+
+
+
 
 
 

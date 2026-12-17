@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import {
+  BadgeCheck,
   BookOpen,
   Bot,
+  CalendarCheck,
   ExternalLink,
   Flame,
   Loader2,
@@ -46,6 +48,7 @@ export function ChatPage() {
     selectedChatLeadId,
     setSelectedChatLeadId,
     toggleLeadAi,
+    updateLeadCommercial,
     sendManualMessage,
     deleteLead,
     moveLeadStage,
@@ -58,6 +61,9 @@ export function ChatPage() {
   const [draft, setDraft] = useState('');
   const [isSyncing, setIsSyncing] = useState(false);
   const [savingRagId, setSavingRagId] = useState<string | null>(null);
+  const [dealValueInput, setDealValueInput] = useState('');
+  const [meetingAtInput, setMeetingAtInput] = useState('');
+  const [savingCommercial, setSavingCommercial] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
@@ -110,6 +116,17 @@ export function ChatPage() {
       null,
     [leads, selectedChatLeadId, filteredContacts]
   );
+
+  useEffect(() => {
+    setDealValueInput(
+      activeLead?.dealValue !== undefined && activeLead?.dealValue !== null
+        ? String(activeLead.dealValue)
+        : ''
+    );
+    setMeetingAtInput(
+      activeLead?.meetingAt ? activeLead.meetingAt.slice(0, 16) : ''
+    );
+  }, [activeLead?.id, activeLead?.dealValue, activeLead?.meetingAt]);
 
   // Only switch filterTab automatically when navigating externally to a different lead
   useEffect(() => {
@@ -630,6 +647,138 @@ export function ChatPage() {
                   <option value="proposta_fechado">Proposta / Fechado</option>
                   <option value="sem_interesse">Sem interesse</option>
                 </select>
+              </div>
+
+              <div className="space-y-2.5 pt-3 border-t border-[#2B2B2B]">
+                <h4 className="text-xs font-medium text-[#8A8985]">Resultado comercial</h4>
+
+                <button
+                  type="button"
+                  disabled={savingCommercial}
+                  onClick={async () => {
+                    setSavingCommercial(true);
+                    try {
+                      const nextMeeting = !activeLead.meetingScheduled;
+                      await updateLeadCommercial(activeLead.id, {
+                        meetingScheduled: nextMeeting,
+                        meetingAt:
+                          nextMeeting && meetingAtInput
+                            ? new Date(meetingAtInput).toISOString()
+                            : null,
+                      });
+                    } finally {
+                      setSavingCommercial(false);
+                    }
+                  }}
+                  className={`w-full flex items-center justify-between px-2.5 py-2 rounded-md border text-xs font-medium transition-colors cursor-pointer ${
+                    activeLead.meetingScheduled
+                      ? 'bg-[#1E2D3D] border-[#314D69] text-[#7BB5E8]'
+                      : 'bg-[#191919] border-[#2F2F2F] text-[#B4B4B2] hover:text-[#EFEFEF]'
+                  }`}
+                >
+                  <span className="inline-flex items-center gap-1.5">
+                    <CalendarCheck className="w-3.5 h-3.5" />
+                    Reunião agendada
+                  </span>
+                  <span>{activeLead.meetingScheduled ? 'Sim' : 'Marcar'}</span>
+                </button>
+
+                {activeLead.meetingScheduled && (
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="datetime-local"
+                      value={meetingAtInput}
+                      onChange={(e) => setMeetingAtInput(e.target.value)}
+                      className="flex-1 px-2 py-1 rounded bg-[#191919] border border-[#2F2F2F] text-[11px] text-[#EFEFEF] focus:outline-none focus:border-[#525252]"
+                    />
+                    <button
+                      type="button"
+                      disabled={savingCommercial || !meetingAtInput}
+                      onClick={async () => {
+                        setSavingCommercial(true);
+                        try {
+                          await updateLeadCommercial(activeLead.id, {
+                            meetingScheduled: true,
+                            meetingAt: new Date(meetingAtInput).toISOString(),
+                          });
+                        } finally {
+                          setSavingCommercial(false);
+                        }
+                      }}
+                      className="px-2 py-1 rounded bg-[#2A2A2A] hover:bg-[#343434] text-[11px] text-[#EFEFEF] cursor-pointer disabled:opacity-50"
+                    >
+                      OK
+                    </button>
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  disabled={savingCommercial}
+                  onClick={async () => {
+                    setSavingCommercial(true);
+                    try {
+                      const nextClosed = !activeLead.dealClosed;
+                      const parsedVal = Number(dealValueInput.replace(',', '.'));
+                      await updateLeadCommercial(activeLead.id, {
+                        dealClosed: nextClosed,
+                        ...(nextClosed && Number.isFinite(parsedVal) && parsedVal > 0
+                          ? { dealValue: parsedVal }
+                          : {}),
+                      });
+                    } finally {
+                      setSavingCommercial(false);
+                    }
+                  }}
+                  className={`w-full flex items-center justify-between px-2.5 py-2 rounded-md border text-xs font-medium transition-colors cursor-pointer ${
+                    activeLead.dealClosed
+                      ? 'bg-[#1F3329] border-[#2E523F] text-[#7CC49A]'
+                      : 'bg-[#191919] border-[#2F2F2F] text-[#B4B4B2] hover:text-[#EFEFEF]'
+                  }`}
+                >
+                  <span className="inline-flex items-center gap-1.5">
+                    <BadgeCheck className="w-3.5 h-3.5" />
+                    Venda fechada
+                  </span>
+                  <span>{activeLead.dealClosed ? 'Fechado' : 'Marcar'}</span>
+                </button>
+
+                <div className="flex items-center gap-1.5">
+                  <div className="relative flex-1">
+                    <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[11px] text-[#6F6E69]">
+                      R$
+                    </span>
+                    <input
+                      type="number"
+                      min="0"
+                      step="50"
+                      value={dealValueInput}
+                      onChange={(e) => setDealValueInput(e.target.value)}
+                      placeholder="Valor do contrato"
+                      className="w-full pl-8 pr-2 py-1.5 rounded bg-[#191919] border border-[#2F2F2F] text-xs text-[#EFEFEF] placeholder:text-[#6F6E69] focus:outline-none focus:border-[#525252]"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    disabled={savingCommercial || !dealValueInput.trim()}
+                    onClick={async () => {
+                      const parsed = Number(dealValueInput.replace(',', '.'));
+                      if (!Number.isFinite(parsed) || parsed < 0) return;
+                      setSavingCommercial(true);
+                      try {
+                        await updateLeadCommercial(activeLead.id, {
+                          dealClosed: true,
+                          dealValue: parsed,
+                        });
+                      } finally {
+                        setSavingCommercial(false);
+                      }
+                    }}
+                    className="px-2.5 py-1.5 rounded bg-[#EBEBEB] hover:bg-white disabled:opacity-40 text-[#191919] text-xs font-medium cursor-pointer"
+                  >
+                    Salvar
+                  </button>
+                </div>
               </div>
 
               <div className="space-y-2 pt-3 border-t border-[#2B2B2B]">

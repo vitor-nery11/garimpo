@@ -2,8 +2,10 @@ import { useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
+  BadgeCheck,
+  CalendarCheck,
   Clock,
-  Flame,
+  DollarSign,
   Loader2,
   MessageCircle,
   Pause,
@@ -14,10 +16,22 @@ import {
   Send,
   ShieldCheck,
   TrendingUp,
+  UserCheck,
+  Users,
 } from 'lucide-react';
 import { DiagnosticBadge } from '../components/DiagnosticBadge';
+import { SalesFunnelChart } from '../components/dashboard/SalesFunnelChart';
 import { formatCountdown } from '../components/Layout';
 import { useGarimpo } from '../context/GarimpoContext';
+
+const BRL_FORMATTER = new Intl.NumberFormat('pt-BR', {
+  style: 'currency',
+  currency: 'BRL',
+});
+
+function formatCurrencyBRL(value: number): string {
+  return BRL_FORMATTER.format(Number.isFinite(value) ? value : 0);
+}
 
 export function DashboardPage() {
   const {
@@ -88,14 +102,6 @@ export function DashboardPage() {
       (dailyStats.messagesSentToday / Math.max(1, brainConfig.maxDailyMessages)) * 100
     )
   );
-
-  const stageCounts = {
-    na_fila: leads.filter((l) => l.stage === 'na_fila').length,
-    abordado: leads.filter((l) => l.stage === 'abordado').length,
-    em_conversa_ia: leads.filter((l) => l.stage === 'em_conversa_ia').length,
-    assumir_conversa: hotLeads.length,
-    proposta_fechado: leads.filter((l) => l.stage === 'proposta_fechado').length,
-  };
 
   return (
     <div className="space-y-8">
@@ -244,33 +250,72 @@ export function DashboardPage() {
         </div>
       )}
 
-      {/* KPI Strip */}
-      <section className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
-        <MetricCard
-          title="Leads extraídos hoje"
-          value={String(dailyStats.leadsExtractedToday)}
-          subtitle="Garimpados no Google Maps"
-          icon={Radar}
-        />
-        <MetricCard
-          title="Mensagens enviadas"
-          value={String(dailyStats.messagesSentToday)}
-          subtitle={`Limite diário de ${brainConfig.maxDailyMessages} disparos`}
-          icon={Send}
-        />
-        <MetricCard
-          title="Taxa de resposta"
-          value={`${responseRate}%`}
-          subtitle={`${dailyStats.repliesReceivedToday} respostas recebidas hoje`}
-          icon={TrendingUp}
-        />
-        <MetricCard
-          title="Aguardando transbordo"
-          value={String(hotLeads.length)}
-          subtitle="Leads quentes com IA pausada"
-          icon={Flame}
-          highlight={hotLeads.length > 0}
-        />
+      {/* KPI Strip — 9 Indicadores Principais */}
+      <section className="space-y-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+          <MetricCard
+            title="Total de leads captados"
+            value={String(dailyStats.totalLeads)}
+            subtitle="Base total no sistema"
+            icon={Users}
+          />
+          <MetricCard
+            title="Leads captados hoje"
+            value={String(dailyStats.leadsCapturedToday)}
+            subtitle="Adicionados hoje no sistema"
+            icon={Radar}
+          />
+          <MetricCard
+            title="Leads contatados"
+            value={String(dailyStats.contactedLeadsCount)}
+            subtitle={`${dailyStats.messagesSentToday} msgs enviadas hoje`}
+            icon={Send}
+          />
+          <MetricCard
+            title="Leads não contatados"
+            value={String(dailyStats.uncontactedLeadsCount)}
+            subtitle="Aguardando disparo na fila"
+            icon={Clock}
+          />
+          <MetricCard
+            title="Taxa de resposta"
+            value={`${dailyStats.overallResponseRate}%`}
+            subtitle={`${dailyStats.repliedLeadsCount} responderam · hoje: ${responseRate}%`}
+            icon={TrendingUp}
+          />
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+          <MetricCard
+            title="Transferidos para humano"
+            value={String(dailyStats.transferredToHumanCount)}
+            subtitle={`${hotLeads.length} aguardando assumir agora`}
+            icon={UserCheck}
+            highlight={hotLeads.length > 0}
+          />
+          <MetricCard
+            title="Reuniões agendadas"
+            value={String(dailyStats.meetingsScheduledCount)}
+            subtitle="Marcadas no chat ou funil"
+            icon={CalendarCheck}
+          />
+          <MetricCard
+            title="Fechamentos"
+            value={String(dailyStats.closedDealsCount)}
+            subtitle="Contratos fechados"
+            icon={BadgeCheck}
+          />
+          <MetricCard
+            title="Receita"
+            value={formatCurrencyBRL(dailyStats.totalRevenue)}
+            subtitle={
+              dailyStats.closedDealsCount > 0
+                ? `Ticket médio ${formatCurrencyBRL(dailyStats.totalRevenue / dailyStats.closedDealsCount)}`
+                : 'Soma dos fechamentos'
+            }
+            icon={DollarSign}
+          />
+        </div>
       </section>
 
       {/* Urgency Callout Section */}
@@ -347,33 +392,12 @@ export function DashboardPage() {
         )}
       </section>
 
-      {/* Funnel Summary + Anti-Ban Block */}
+      {/* Sales Funnel Chart + Anti-Ban Block */}
       <section className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-        <div className="lg:col-span-2 rounded-lg bg-[#202020] border border-[#2C2C2C] p-5 space-y-4">
-          <div className="flex items-center justify-between gap-2">
-            <div>
-              <h3 className="text-sm font-semibold text-[#EFEFEF]">Resumo do funil</h3>
-              <p className="text-xs text-[#8A8985] mt-0.5">
-                {leads.length} lead(s) distribuídos nas etapas comerciais
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => setActiveTab('kanban')}
-              className="text-xs text-[#9B9A97] hover:text-[#EFEFEF] inline-flex items-center gap-1 transition-colors cursor-pointer"
-            >
-              Abrir Kanban <ArrowRight className="w-3.5 h-3.5" />
-            </button>
-          </div>
-
-          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
-            <StageMiniStat label="Na fila" count={stageCounts.na_fila} dot="bg-[#8A8985]" />
-            <StageMiniStat label="Abordado" count={stageCounts.abordado} dot="bg-[#7BB5E8]" />
-            <StageMiniStat label="Conversa IA" count={stageCounts.em_conversa_ia} dot="bg-[#C09EEB]" />
-            <StageMiniStat label="Assumir" count={stageCounts.assumir_conversa} dot="bg-[#F2A36B]" />
-            <StageMiniStat label="Fechado" count={stageCounts.proposta_fechado} dot="bg-[#7CC49A]" />
-          </div>
-        </div>
+        <SalesFunnelChart
+          stats={dailyStats}
+          onOpenKanban={() => setActiveTab('kanban')}
+        />
 
         <div className="rounded-lg bg-[#202020] border border-[#2C2C2C] p-5 flex flex-col justify-between gap-4">
           <div className="space-y-2.5">
@@ -442,26 +466,6 @@ function MetricCard({
         </div>
         <p className="text-[11.5px] text-[#7F7E7A] mt-2">{subtitle}</p>
       </div>
-    </div>
-  );
-}
-
-function StageMiniStat({
-  label,
-  count,
-  dot,
-}: {
-  label: string;
-  count: number;
-  dot: string;
-}) {
-  return (
-    <div className="rounded-md bg-[#191919] border border-[#2B2B2B] p-3">
-      <div className="flex items-center gap-1.5 mb-2">
-        <span className={`w-1.5 h-1.5 rounded-full ${dot}`} />
-        <span className="text-[11px] text-[#9B9A97] truncate">{label}</span>
-      </div>
-      <div className="text-xl font-semibold text-[#EFEFEF] leading-none">{count}</div>
     </div>
   );
 }
