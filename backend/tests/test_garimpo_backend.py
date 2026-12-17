@@ -3464,6 +3464,73 @@ async def test_dashboard_kpis_and_commercial_outcomes_endpoint(test_env):
         assert metrics['total_revenue'] == 2450.5
 
 
+def test_dec17_audit_thought_leak_polite_team_rejection_away_bots_and_ac_grammar():
+    from app.models.lead import Lead, Message
+    from app.services.sdr.guards import (
+        detect_polite_rejection,
+        is_away_or_wait_auto_reply,
+        sanitize_ai_reply,
+    )
+    from app.worker.templates import choose_first_message, is_personal_professional_name
+
+    # 1. Thinking Process + Checked. leak (CL Ar Condicionado) & <think> tag stripped cleanly
+    leaked_reply = (
+        'Thinking Process:\n\n'
+        '1. **Analyze the User Input:**\n * User input: "Olá!"\n\n'
+        '4. **Review against all rules:**\n * No emojis? Checked.\n * Checked.Ah, entendi! '
+        'Na verdade eu sou a Rebeca, assistente virtual da Virtus Solutions.'
+    )
+    cleaned = sanitize_ai_reply(leaked_reply)
+    assert cleaned == 'Ah, entendi! Na verdade eu sou a Rebeca, assistente virtual da Virtus Solutions.'
+    assert sanitize_ai_reply('<think>raciocínio interno</think> Olá! Aqui é a Rebeca.') == 'Olá! Aqui é a Rebeca.'
+
+    # 2. Polite rejection ("Dra. Haylla tem uma equipe cuidando disso") moves to polite_rejection
+    hist_haylla = [
+        Message(lead_id='h1', sender='ai', text='Olá! Aqui é a Rebeca.'),
+        Message(lead_id='h1', sender='lead', text='Muito obrigada pelo contato ta?\nMas a Dra. Haylla tem uma equipe cuidando disso\nDesejamos sucesso!'),
+    ]
+    is_rej, goodbye, reason = detect_polite_rejection(hist_haylla)
+    assert is_rej is True
+    assert reason == 'polite_rejection'
+    assert goodbye is not None
+
+    # 3. Auto-reply phrases from Iago & CL Ar Condicionado stay silent
+    for auto_txt in (
+        'No momento não posso lhe dar um retorno imediato. Dentro de 15 minutos iremos te responder.',
+        'Olá! Já conectei você com nossa equipe aqui mesmo neste chat. Eles vão continuar o atendimento por aqui.',
+    ):
+        hist_auto = [
+            Message(lead_id='a1', sender='ai', text='Oi! Aqui é a Rebeca.'),
+            Message(lead_id='a1', sender='lead', text=auto_txt),
+        ]
+        assert is_away_or_wait_auto_reply(hist_auto) is True
+
+    # 4. A/C company names must NOT be classified as solo people ("pessoal da ...", not "pessoal de ...")
+    for cname in ('Puro Ar', 'Lira Ar', 'Eletrocenter Refrigeração', 'Áquila Ar Condicionado'):
+        assert is_personal_professional_name(cname, 'Vitória da Conquista, BA') is False
+        msgs = [
+            choose_first_message(
+                Lead(
+                    id='ac-1',
+                    company_name=cname,
+                    niche='Ar-condicionado',
+                    city='Vitória da Conquista, BA',
+                    phone='5577999000001',
+                    diagnostic='sem_site',
+                ),
+                [],
+                rot,
+            )
+            for rot in range(3)
+        ]
+        assert any(f'pessoal da {cname}' in m for m in msgs), msgs
+        assert all(f'pessoal de {cname}' not in m for m in msgs), msgs
+
+    # Ensure genuine solo name still stays solo
+    assert is_personal_professional_name('Julian Andrade | Advocacia Previdenciária', 'Ilhéus, BA') is True
+
+
+
 
 
 

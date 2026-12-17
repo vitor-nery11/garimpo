@@ -50,7 +50,40 @@ ORG_KEYWORDS = (
     'saúde',
     'saude',
     'clinic',
+    'refrigeração',
+    'refrigeracao',
+    'climatização',
+    'climatizacao',
+    'ar-condicionado',
+    'ar condicionado',
+    'elétrica',
+    'eletrica',
+    'automotivo',
+    'automotiva',
+    'eletrocenter',
+    'soluções',
+    'solucoes',
+    'serviço',
+    'servico',
+    'serviços',
+    'servicos',
+    'assistência',
+    'assistencia',
+    'manutenção',
+    'manutencao',
+    'pilates',
+    'fisioterapia',
+    'dermo',
+    'beleza',
+    'sobrancelha',
+    'sobrancelhas',
+    'espaço',
+    'espaco',
+    'puro',
+    'amoras',
 )
+
+ORG_EXACT_TOKENS = frozenset({'ar', 'auto', 'tech', 'flor', 'pele'})
 
 MASCULINE_PREFIXES = (
     'escritório',
@@ -67,6 +100,10 @@ MASCULINE_PREFIXES = (
     'laboratorio',
     'ateliê',
     'atelie',
+    'espaço',
+    'espaco',
+    'salão',
+    'salao',
     'dr ',
     'dr.',
 )
@@ -186,8 +223,14 @@ def is_personal_professional_name(name: str, city: str = '') -> bool:
     cleaned_head = clean_company_name(raw, city)
     head_low = cleaned_head.lower()
     words = [w for w in cleaned_head.split() if w]
-    has_org_word = any(k in head_low for k in ORG_KEYWORDS) or any(
-        w.lower() == 'clin' or w.lower().endswith('clin') for w in words
+    has_org_word = (
+        any(k in head_low for k in ORG_KEYWORDS)
+        or any(
+            w.lower() == 'clin'
+            or w.lower().endswith('clin')
+            or w.lower().strip('.,-') in ORG_EXACT_TOKENS
+            for w in words
+        )
     )
     if (
         2 <= len(words) <= 3

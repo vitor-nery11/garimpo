@@ -179,18 +179,47 @@ class AiSdrService:
             return decision
 
         if provider == 'groq':
-            if not groq_key:
-                decision = self._offline_heuristic(lead=lead, history=history, brain=brain)
+            if groq_key:
+                try:
+                    decision = await self._call_groq(
+                        api_key=groq_key,
+                        model=settings.groq_model,
+                        fallback_model=settings.groq_fallback_model,
+                        base_url=settings.groq_base_url,
+                        system_prompt=system_prompt,
+                        history=history,
+                    )
+                    decision.rag_sources = rag_sources
+                    return decision
+                except Exception as exc:
+                    if gemini_key:
+                        logger.warning(
+                            'Groq indisponível (%s). Acionando fallback Gemini (%s)...',
+                            exc,
+                            settings.gemini_model,
+                        )
+                        decision = await self._call_gemini(
+                            api_key=gemini_key,
+                            model=settings.gemini_model,
+                            fallback_model=settings.gemini_fallback_model,
+                            system_prompt=system_prompt,
+                            history=history,
+                        )
+                        decision.rag_sources = rag_sources
+                        return decision
+                    raise
+            if gemini_key:
+                decision = await self._call_gemini(
+                    api_key=gemini_key,
+                    model=settings.gemini_model,
+                    fallback_model=settings.gemini_fallback_model,
+                    system_prompt=system_prompt,
+                    history=history,
+                )
                 decision.rag_sources = rag_sources
                 return decision
-            decision = await self._call_groq(
-                api_key=groq_key,
-                model=settings.groq_model,
-                fallback_model=settings.groq_fallback_model,
-                base_url=settings.groq_base_url,
-                system_prompt=system_prompt,
-                history=history,
-            )
+
+            decision = self._offline_heuristic(lead=lead, history=history, brain=brain)
             decision.rag_sources = rag_sources
             return decision
 
@@ -481,7 +510,8 @@ class AiSdrService:
                     }
                     if use_low_thinking:
                         cfg_kwargs['thinking_config'] = genai_types.ThinkingConfig(
-                            thinking_level=genai_types.ThinkingLevel.LOW
+                            thinking_level=genai_types.ThinkingLevel.LOW,
+                            include_thoughts=False,
                         )
 
                     response = await asyncio.wait_for(
@@ -572,9 +602,23 @@ class AiSdrService:
                         model_used=used_model,
                     )
 
+        raw_text = ''
+        candidates = getattr(response, 'candidates', None) or []
+        if candidates and getattr(candidates[0], 'content', None):
+            parts = getattr(candidates[0].content, 'parts', None) or []
+            visible_parts = [
+                getattr(p, 'text', '')
+                for p in parts
+                if getattr(p, 'text', None) and not getattr(p, 'thought', False)
+            ]
+            if visible_parts:
+                raw_text = ''.join(visible_parts)
+        if not raw_text:
+            raw_text = response.text or ''
+
         return AiDecision(
             action='reply',
-            reply_text=sanitize_ai_reply(response.text or '')
+            reply_text=sanitize_ai_reply(raw_text)
             or 'Entendi! Posso te mostrar um exemplo prático para o seu segmento?',
             provider_used='gemini',
             model_used=used_model,

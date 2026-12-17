@@ -163,6 +163,13 @@ AWAY_AUTO_REPLY_PHRASES = (
     'responder quando disponivel',
     'assim que possível um de nossos',
     'em breve um de nossos',
+    'não posso lhe dar um retorno imediato',
+    'nao posso lhe dar um retorno imediato',
+    'dentro de 15 minutos iremos te responder',
+    'já conectei você com nossa equipe',
+    'ja conectei voce com nossa equipe',
+    'vão continuar o atendimento por aqui',
+    'vao continuar o atendimento por aqui',
 )
 
 IVR_OPTION_LINE_RE = re.compile(
@@ -257,6 +264,15 @@ POLITE_REJECTION_PHRASES = (
     'ja temos equipe responsavel',
     'já temos equipe de marketing',
     'ja temos equipe de marketing',
+    'tem uma equipe cuidando',
+    'temos uma equipe cuidando',
+    'equipe cuidando disso',
+    'já temos quem cuida',
+    'ja temos quem cuida',
+    'já tem quem cuida',
+    'ja tem quem cuida',
+    'já temos alguém cuidando',
+    'ja temos alguem cuidando',
     'não temos interesse',
     'nao temos interesse',
     'não tenho interesse',
@@ -286,12 +302,39 @@ _THOUGHT_LEAK_RE = re.compile(
     re.IGNORECASE,
 )
 
+_XML_THINK_RE = re.compile(r'<think>[\s\S]*?</think>', re.IGNORECASE)
+_THINKING_HEADER_RE = re.compile(
+    r'^(?:\*\*)?(?:thinking\s+process|thought\s+process|internal\s+reasoning)\s*:?',
+    re.IGNORECASE,
+)
+_CHECKED_TAIL_RE = re.compile(r'\b(?:checked|done)\.\s*', re.IGNORECASE)
+
 _EMOJI_RE = re.compile(r'[\U0001F300-\U0001FAFF\u2600-\u27BF\uFE0F\u200D]+')
 
 
 def sanitize_ai_reply(text: str) -> str:
-    """Strip leaked LLM thought blocks and emojis before sending to WhatsApp."""
-    cleaned = (text or '').strip()
+    """Strip leaked LLM thought blocks, Thinking Process reasoning, and emojis before sending to WhatsApp."""
+    cleaned = _XML_THINK_RE.sub('', (text or '').strip()).strip()
+    if _THINKING_HEADER_RE.match(cleaned):
+        checked_matches = list(_CHECKED_TAIL_RE.finditer(cleaned))
+        if checked_matches:
+            after_checked = cleaned[checked_matches[-1].end() :].strip()
+            if after_checked:
+                cleaned = after_checked
+        else:
+            # Fallback: extract last quoted or trailing Portuguese paragraph after numbered reasoning
+            draft_match = re.search(
+                r'(?:drafting the response|final response)\s*:\s*\n+\s*"?([^\n"]+)"?',
+                cleaned,
+                re.IGNORECASE,
+            )
+            if draft_match:
+                cleaned = draft_match.group(1).strip()
+            else:
+                lines = [ln.strip() for ln in cleaned.splitlines() if ln.strip()]
+                if lines:
+                    cleaned = lines[-1]
+
     while True:
         updated = _THOUGHT_LEAK_RE.sub('', cleaned).strip()
         if updated == cleaned:
@@ -404,6 +447,12 @@ def detect_polite_rejection(
     if matched_rejection and (
         'já temos' in last_lead_text
         or 'ja temos' in last_lead_text
+        or 'tem uma equipe' in last_lead_text
+        or 'temos uma equipe' in last_lead_text
+        or 'equipe cuidando' in last_lead_text
+        or 'quem cuida' in last_lead_text
+        or 'alguém cuidando' in last_lead_text
+        or 'alguem cuidando' in last_lead_text
         or 'não tem' in last_lead_text
         or 'nao tem' in last_lead_text
         or 'não tenh' in last_lead_text
