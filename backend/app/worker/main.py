@@ -169,6 +169,24 @@ async def process_one_dispatch(
             )
             return 60
 
+        reserved_fu_quota = max(0, int(getattr(brain, 'followup_daily_quota', 0) or 0))
+        if reserved_fu_quota > 0 and reserved_fu_quota < brain.max_daily_messages:
+            initial_cap = brain.max_daily_messages - reserved_fu_quota
+            initial_sent_today = await redis_service.get_daily_stat('initial_sent')
+            if initial_sent_today >= initial_cap:
+                logger.info(
+                    'Cota de prospecção inicial atingida (%s/%s) — reservando %s envios para follow-up.',
+                    initial_sent_today,
+                    initial_cap,
+                    reserved_fu_quota,
+                    extra={
+                        'event': 'initial_quota_reached_reserved_followup',
+                        'initial_cap': initial_cap,
+                        'reserved_followup': reserved_fu_quota,
+                    },
+                )
+                return 60
+
         if not await _ensure_wa_connected_or_trip_breaker(redis_service, evolution_service):
             return 30
 
@@ -300,6 +318,7 @@ async def process_one_dispatch(
             await db.commit()
 
             await redis_service.increment_daily_stat('sent', 1)
+            await redis_service.increment_daily_stat('initial_sent', 1)
 
             delay = await _compute_next_send_delay(redis_service, brain)
             await redis_service.set_next_dispatch_at(time.time() + delay)
@@ -679,14 +698,22 @@ async def process_one_followup(
     now_utc = now or datetime.now(timezone.utc)
     async with session_factory() as db:
         brain = await get_or_create_brain_settings(db)
-        if not is_within_business_hours(
-            brain.allowed_start_time, brain.allowed_end_time, tz_name
-        ):
+        fu_start = (getattr(brain, 'followup_window_start', '') or '').strip()
+        fu_end = (getattr(brain, 'followup_window_end', '') or '').strip()
+        win_start = fu_start if (fu_start and fu_end) else brain.allowed_start_time
+        win_end = fu_end if (fu_start and fu_end) else brain.allowed_end_time
+        if not is_within_business_hours(win_start, win_end, tz_name):
             return 0
 
         sent_today = await redis_service.get_daily_stat('sent')
         if sent_today >= brain.max_daily_messages:
             return 0
+
+        fu_quota = max(0, int(getattr(brain, 'followup_daily_quota', 0) or 0))
+        if fu_quota > 0:
+            fu_sent_today = await redis_service.get_daily_stat('followups_sent')
+            if fu_sent_today >= fu_quota:
+                return 0
 
         if not await _ensure_wa_connected_or_trip_breaker(redis_service, evolution_service):
             return 0
@@ -709,6 +736,8 @@ async def process_one_followup(
                 .order_by(Lead.last_message_at.asc().nullsfirst())
             )
             candidates = list(res.scalars().all())
+            scheduled_target_id: str | None = None
+            warm_target_id: str | None = None
             fallback_target_id: str | None = None
             for cand in candidates:
                 classified = classify_lead_silence(
@@ -717,9 +746,10 @@ async def process_one_followup(
                 if classified is None:
                     continue
                 silence_reason, last_out_dt, _ = classified
+                is_scheduled = getattr(cand, 'next_followup_at', None) is not None
 
                 # Optional auto-classify as sem_interesse after final follow-up goes unanswered past delay
-                if cand.followup_count >= max_fu:
+                if cand.followup_count >= max_fu and not is_scheduled:
                     if bool(brain.followup_auto_no_interest) and is_followup_due(
                         lead=cand,
                         last_outbound_dt=last_out_dt,
@@ -749,13 +779,14 @@ async def process_one_followup(
                     tz_name=tz_name,
                     now=now_utc,
                 ):
-                    if silence_reason == 'sumiu_conversa':
-                        target_lead_id = cand.id
+                    if is_scheduled:
+                        scheduled_target_id = cand.id
                         break
-                    if fallback_target_id is None:
+                    if silence_reason == 'sumiu_conversa' and warm_target_id is None:
+                        warm_target_id = cand.id
+                    elif fallback_target_id is None:
                         fallback_target_id = cand.id
-            if target_lead_id is None:
-                target_lead_id = fallback_target_id
+            target_lead_id = scheduled_target_id or warm_target_id or fallback_target_id
 
         if not target_lead_id:
             return 0

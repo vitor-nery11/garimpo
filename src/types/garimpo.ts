@@ -40,6 +40,7 @@ export interface Lead {
   dispatchAttempts?: number;
   followupCount?: number;
   lastFollowupAt?: string;
+  nextFollowupAt?: string;
   meetingScheduled?: boolean;
   meetingAt?: string;
   dealClosed?: boolean;
@@ -247,6 +248,11 @@ export interface FollowupSettings {
   followupDelayHours: number;
   maxFollowups: number;
   followupAutoNoInterest: boolean;
+  followupCadenceDays: number[];
+  followupDailyQuota: number;
+  followupWindowStart: string;
+  followupWindowEnd: string;
+  followupAiEnabled: boolean;
   followupTemplates: MessageTemplate[];
 }
 
@@ -266,6 +272,8 @@ export interface FollowupCandidate {
   hoursSinceLastOutbound: number;
   lastOutboundAt: string;
   lastFollowupAt: string | null;
+  nextFollowupAt: string | null;
+  isScheduled: boolean;
   lastMessageText: string;
   previewMessage: string;
 }
@@ -276,6 +284,10 @@ export interface FollowupOverview {
   waitingCount: number;
   queuedCount: number;
   completedCount: number;
+  scheduledCount: number;
+  recoveredCount: number;
+  recoveryRate: number;
+  followupsSentToday: number;
   candidates: FollowupCandidate[];
 }
 

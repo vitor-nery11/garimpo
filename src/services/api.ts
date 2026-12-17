@@ -143,6 +143,7 @@ interface ApiLead {
   dispatch_attempts?: number;
   followup_count?: number;
   last_followup_at?: string | null;
+  next_followup_at?: string | null;
   meeting_scheduled?: boolean;
   meeting_at?: string | null;
   deal_closed?: boolean;
@@ -368,6 +369,11 @@ interface ApiFollowupSettings {
   followup_delay_hours: number;
   max_followups: number;
   followup_auto_no_interest: boolean;
+  followup_cadence_days?: number[];
+  followup_daily_quota?: number;
+  followup_window_start?: string;
+  followup_window_end?: string;
+  followup_ai_enabled?: boolean;
   followup_templates: Array<{ id: string; label: string; content: string }>;
 }
 
@@ -387,6 +393,8 @@ interface ApiFollowupCandidate {
   hours_since_last_outbound: number;
   last_outbound_at: string;
   last_followup_at: string | null;
+  next_followup_at?: string | null;
+  is_scheduled?: boolean;
   last_message_text: string;
   preview_message: string;
 }
@@ -397,6 +405,10 @@ interface ApiFollowupOverview {
   waiting_count: number;
   queued_count: number;
   completed_count: number;
+  scheduled_count?: number;
+  recovered_count?: number;
+  recovery_rate?: number;
+  followups_sent_today?: number;
   candidates: ApiFollowupCandidate[];
 }
 
@@ -461,6 +473,11 @@ export function mapApiFollowupSettings(dto: ApiFollowupSettings): FollowupSettin
     followupDelayHours: dto.followup_delay_hours,
     maxFollowups: dto.max_followups,
     followupAutoNoInterest: dto.followup_auto_no_interest,
+    followupCadenceDays: dto.followup_cadence_days ?? [],
+    followupDailyQuota: dto.followup_daily_quota ?? 0,
+    followupWindowStart: dto.followup_window_start ?? '',
+    followupWindowEnd: dto.followup_window_end ?? '',
+    followupAiEnabled: dto.followup_ai_enabled ?? true,
     followupTemplates: dto.followup_templates ?? [],
   };
 }
@@ -472,6 +489,10 @@ export function mapApiFollowupOverview(dto: ApiFollowupOverview): FollowupOvervi
     waitingCount: dto.waiting_count,
     queuedCount: dto.queued_count,
     completedCount: dto.completed_count,
+    scheduledCount: dto.scheduled_count ?? 0,
+    recoveredCount: dto.recovered_count ?? 0,
+    recoveryRate: dto.recovery_rate ?? 0,
+    followupsSentToday: dto.followups_sent_today ?? 0,
     candidates: (dto.candidates ?? []).map(
       (c): FollowupCandidate => ({
         leadId: c.lead_id,
@@ -489,6 +510,8 @@ export function mapApiFollowupOverview(dto: ApiFollowupOverview): FollowupOvervi
         hoursSinceLastOutbound: c.hours_since_last_outbound,
         lastOutboundAt: c.last_outbound_at,
         lastFollowupAt: c.last_followup_at,
+        nextFollowupAt: c.next_followup_at ?? null,
+        isScheduled: Boolean(c.is_scheduled ?? c.next_followup_at),
         lastMessageText: c.last_message_text,
         previewMessage: c.preview_message,
       })
@@ -552,6 +575,7 @@ export function mapApiLead(dto: ApiLead): Lead {
     dispatchAttempts: dto.dispatch_attempts ?? 0,
     followupCount: dto.followup_count ?? 0,
     lastFollowupAt: dto.last_followup_at ?? undefined,
+    nextFollowupAt: dto.next_followup_at ?? undefined,
     meetingScheduled: dto.meeting_scheduled ?? false,
     meetingAt: dto.meeting_at ?? undefined,
     dealClosed: dto.deal_closed ?? false,
@@ -879,6 +903,7 @@ export const garimpoApi = {
       meeting_at?: string | null;
       deal_closed?: boolean;
       deal_value?: number | null;
+      next_followup_at?: string | null;
     }
   ) => {
     const res = await request<ApiLead>(`/leads/${leadId}/commercial`, {
@@ -1039,6 +1064,11 @@ export const garimpoApi = {
         followup_delay_hours: settings.followupDelayHours,
         max_followups: settings.maxFollowups,
         followup_auto_no_interest: settings.followupAutoNoInterest,
+        followup_cadence_days: settings.followupCadenceDays,
+        followup_daily_quota: settings.followupDailyQuota,
+        followup_window_start: settings.followupWindowStart,
+        followup_window_end: settings.followupWindowEnd,
+        followup_ai_enabled: settings.followupAiEnabled,
         followup_templates: settings.followupTemplates,
       }),
     });
@@ -1062,6 +1092,23 @@ export const garimpoApi = {
         body: JSON.stringify({ custom_text: customText ?? null }),
       }
     ),
+
+  scheduleLeadFollowup: (leadId: string, nextFollowupAt: string | null) =>
+    request<{ lead_id: string; next_followup_at: string | null }>(
+      `/followups/${leadId}/schedule`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ next_followup_at: nextFollowupAt }),
+      }
+    ),
+
+  generateFollowupAiDraft: (leadId: string) =>
+    request<{
+      lead_id: string;
+      message_text: string;
+      provider_used: string;
+      model_used: string;
+    }>(`/followups/${leadId}/ai-draft`, { method: 'POST' }, 25000),
 
   dismissFollowupLead: (leadId: string) =>
     request<{ dismissed: boolean }>(`/followups/${leadId}/dismiss`, {

@@ -252,6 +252,7 @@ async def list_leads(
                 dispatch_attempts=lead.dispatch_attempts,
                 followup_count=lead.followup_count,
                 last_followup_at=lead.last_followup_at,
+                next_followup_at=lead.next_followup_at,
                 meeting_scheduled=lead.meeting_scheduled,
                 meeting_at=lead.meeting_at,
                 deal_closed=lead.deal_closed,
@@ -366,6 +367,8 @@ async def update_lead_commercial(
             lead.ai_active = False
     if 'deal_value' in fields_set:
         lead.deal_value = payload.deal_value
+    if 'next_followup_at' in fields_set:
+        lead.next_followup_at = payload.next_followup_at
 
     await db.commit()
     await redis_service.publish_event(

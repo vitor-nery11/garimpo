@@ -43,6 +43,7 @@ class LeadOut(BaseModel):
     dispatch_attempts: int = 0
     followup_count: int = 0
     last_followup_at: datetime | None = None
+    next_followup_at: datetime | None = None
     meeting_scheduled: bool = False
     meeting_at: datetime | None = None
     deal_closed: bool = False
@@ -67,6 +68,7 @@ class LeadCommercialUpdate(BaseModel):
     meeting_at: datetime | None = None
     deal_closed: bool | None = None
     deal_value: float | None = Field(default=None, ge=0)
+    next_followup_at: datetime | None = None
 
 
 class ManualMessageCreate(BaseModel):

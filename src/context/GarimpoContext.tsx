@@ -113,6 +113,7 @@ interface GarimpoContextValue {
       meetingAt?: string | null;
       dealClosed?: boolean;
       dealValue?: number | null;
+      nextFollowupAt?: string | null;
     }
   ) => Promise<void>;
   sendManualMessage: (leadId: string, text: string) => void;
@@ -688,6 +689,7 @@ export function GarimpoProvider({ children }: { children: ReactNode }) {
         meetingAt?: string | null;
         dealClosed?: boolean;
         dealValue?: number | null;
+        nextFollowupAt?: string | null;
       }
     ) => {
       if (apiReady) {
@@ -699,13 +701,17 @@ export function GarimpoProvider({ children }: { children: ReactNode }) {
             ...(next.meetingAt !== undefined ? { meeting_at: next.meetingAt } : {}),
             ...(next.dealClosed !== undefined ? { deal_closed: next.dealClosed } : {}),
             ...(next.dealValue !== undefined ? { deal_value: next.dealValue } : {}),
+            ...(next.nextFollowupAt !== undefined
+              ? { next_followup_at: next.nextFollowupAt }
+              : {}),
           });
           await Promise.all([
             queryClient.invalidateQueries({ queryKey: ['leads'] }),
             queryClient.invalidateQueries({ queryKey: ['dashboard'] }),
             queryClient.invalidateQueries({ queryKey: ['territory-coverage'] }),
+            queryClient.invalidateQueries({ queryKey: ['followups'] }),
           ]);
-          pushToast('Resultado atualizado', 'Métricas do dashboard recalculadas.', 'success');
+          pushToast('Atualizado com sucesso', 'Dados do lead e esteira sincronizados.', 'success');
         } catch (err) {
           pushToast(
             'Erro ao salvar resultado',
@@ -732,6 +738,10 @@ export function GarimpoProvider({ children }: { children: ReactNode }) {
               next.dealValue === null
                 ? undefined
                 : (next.dealValue ?? lead.dealValue),
+            nextFollowupAt:
+              next.nextFollowupAt === null
+                ? undefined
+                : (next.nextFollowupAt ?? lead.nextFollowupAt),
             stage: nextClosed ? 'proposta_fechado' : lead.stage,
             aiActive: nextClosed ? false : lead.aiActive,
           };

@@ -5,6 +5,7 @@ import {
   BookOpen,
   Bot,
   CalendarCheck,
+  CalendarClock,
   ExternalLink,
   Flame,
   Loader2,
@@ -63,6 +64,7 @@ export function ChatPage() {
   const [savingRagId, setSavingRagId] = useState<string | null>(null);
   const [dealValueInput, setDealValueInput] = useState('');
   const [meetingAtInput, setMeetingAtInput] = useState('');
+  const [nextFollowupInput, setNextFollowupInput] = useState('');
   const [savingCommercial, setSavingCommercial] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
@@ -126,7 +128,10 @@ export function ChatPage() {
     setMeetingAtInput(
       activeLead?.meetingAt ? activeLead.meetingAt.slice(0, 16) : ''
     );
-  }, [activeLead?.id, activeLead?.dealValue, activeLead?.meetingAt]);
+    setNextFollowupInput(
+      activeLead?.nextFollowupAt ? activeLead.nextFollowupAt.slice(0, 10) : ''
+    );
+  }, [activeLead?.id, activeLead?.dealValue, activeLead?.meetingAt, activeLead?.nextFollowupAt]);
 
   // Only switch filterTab automatically when navigating externally to a different lead
   useEffect(() => {
@@ -779,6 +784,96 @@ export function ChatPage() {
                     Salvar
                   </button>
                 </div>
+              </div>
+
+              <div className="space-y-2 pt-3 border-t border-[#2B2B2B]">
+                <div className="flex items-center justify-between gap-2">
+                  <h4 className="inline-flex items-center gap-1.5 text-xs font-medium text-[#C8A6F5]">
+                    <CalendarClock className="w-3.5 h-3.5" />
+                    Agendar retorno (Follow-up)
+                  </h4>
+                  {activeLead.nextFollowupAt && (
+                    <button
+                      type="button"
+                      disabled={savingCommercial}
+                      onClick={async () => {
+                        setSavingCommercial(true);
+                        try {
+                          await updateLeadCommercial(activeLead.id, { nextFollowupAt: null });
+                        } finally {
+                          setSavingCommercial(false);
+                        }
+                      }}
+                      className="text-[11px] text-[#F19A96] hover:underline cursor-pointer"
+                    >
+                      Limpar
+                    </button>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-3 gap-1.5">
+                  {[
+                    { label: '+7 dias', days: 7 },
+                    { label: '+15 dias', days: 15 },
+                    { label: '+1 mês', days: 30 },
+                  ].map((opt) => (
+                    <button
+                      key={opt.days}
+                      type="button"
+                      disabled={savingCommercial}
+                      onClick={async () => {
+                        const dt = new Date();
+                        dt.setDate(dt.getDate() + opt.days);
+                        dt.setHours(14, 0, 0, 0);
+                        setSavingCommercial(true);
+                        try {
+                          await updateLeadCommercial(activeLead.id, {
+                            nextFollowupAt: dt.toISOString(),
+                          });
+                        } finally {
+                          setSavingCommercial(false);
+                        }
+                      }}
+                      className="px-2 py-1 rounded bg-[#242030] hover:bg-[#312A42] border border-[#39304E] text-[11px] text-[#DFDFDD] cursor-pointer disabled:opacity-50"
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="date"
+                    aria-label="Data de retorno do follow-up"
+                    value={nextFollowupInput}
+                    onChange={(e) => setNextFollowupInput(e.target.value)}
+                    className="flex-1 px-2 py-1 rounded bg-[#191919] border border-[#2F2F2F] text-[11px] text-[#EFEFEF] focus:outline-none focus:border-[#525252]"
+                  />
+                  <button
+                    type="button"
+                    disabled={savingCommercial || !nextFollowupInput}
+                    onClick={async () => {
+                      setSavingCommercial(true);
+                      try {
+                        await updateLeadCommercial(activeLead.id, {
+                          nextFollowupAt: new Date(`${nextFollowupInput}T14:00:00`).toISOString(),
+                        });
+                      } finally {
+                        setSavingCommercial(false);
+                      }
+                    }}
+                    className="px-2.5 py-1 rounded bg-[#EBEBEB] hover:bg-white disabled:opacity-40 text-[#191919] text-[11px] font-medium cursor-pointer"
+                  >
+                    Agendar
+                  </button>
+                </div>
+
+                {activeLead.nextFollowupAt && (
+                  <p className="text-[11px] text-[#C8A6F5]">
+                    Retorno marcado para{' '}
+                    {new Date(activeLead.nextFollowupAt).toLocaleDateString('pt-BR')}.
+                  </p>
+                )}
               </div>
 
               <div className="space-y-2 pt-3 border-t border-[#2B2B2B]">

@@ -3530,6 +3530,291 @@ def test_dec17_audit_thought_leak_polite_team_rejection_away_bots_and_ac_grammar
     assert is_personal_professional_name('Julian Andrade | Advocacia Previdenciária', 'Ilhéus, BA') is True
 
 
+@pytest.mark.asyncio
+async def test_followup_v2_spaced_cadence_niche_copy_welcome_bot_schedule_quota_and_recovery(
+    test_env,
+):
+    from datetime import datetime, timedelta, timezone
+    from app.models.lead import BrainSettings, Lead, Message
+    from app.services.followup_service import (
+        choose_followup_message,
+        classify_lead_silence,
+        is_followup_due,
+    )
+    from app.worker.main import process_one_dispatch, process_one_followup
+
+    app = test_env['app']
+    session_factory = test_env['session_factory']
+    redis_service = test_env['redis_service']
+    evolution_mock = test_env['evolution_mock']
+    transport = ASGITransport(app=app)
+
+    now = datetime.now(timezone.utc)
+    brain_v2 = BrainSettings(
+        id=1,
+        persona_prompt='Rebeca',
+        problem_solved='Sites e IA',
+        common_objections='',
+        handoff_triggers='preço, orçamento',
+        templates=[],
+        max_followups=3,
+        followup_cadence_days=[2, 5, 8],
+        followup_daily_quota=2,
+        followup_ai_enabled=True,
+    )
+
+    # 1. Spaced cadence [2, 5, 8]: D+1 waiting, D+2 ready; after step 1, +2d waiting, +3d (D+5) ready
+    cadence_lead = Lead(
+        id='cad-1',
+        company_name='Clínica Sorriso Novo',
+        niche='Clínica Odontológica',
+        city='Itabuna, BA',
+        phone='5573998110001',
+        diagnostic='sem_site',
+        followup_count=0,
+    )
+    assert is_followup_due(
+        lead=cadence_lead,
+        last_outbound_dt=now - timedelta(days=1),
+        brain=brain_v2,
+        now=now,
+    ) is False
+    assert is_followup_due(
+        lead=cadence_lead,
+        last_outbound_dt=now - timedelta(days=2, hours=1),
+        brain=brain_v2,
+        now=now,
+    ) is True
+    cadence_lead.followup_count = 1
+    assert is_followup_due(
+        lead=cadence_lead,
+        last_outbound_dt=now - timedelta(days=2),
+        brain=brain_v2,
+        now=now,
+    ) is False
+    assert is_followup_due(
+        lead=cadence_lead,
+        last_outbound_dt=now - timedelta(days=3, hours=1),
+        brain=brain_v2,
+        now=now,
+    ) is True
+
+    # 2. Scheduled return date overrides 7-day auto-age cap & holds lead until due date
+    sched_lead = Lead(
+        id='sched-1',
+        company_name='Werner Odontologia',
+        niche='Clínica Odontológica',
+        city='Vitória da Conquista, BA',
+        phone='5577998110002',
+        diagnostic='so_instagram',
+        followup_count=0,
+        next_followup_at=now + timedelta(days=30),
+    )
+    assert is_followup_due(
+        lead=sched_lead,
+        last_outbound_dt=now - timedelta(days=5),
+        brain=brain_v2,
+        now=now,
+    ) is False
+    sched_lead.next_followup_at = now - timedelta(hours=1)
+    assert is_followup_due(
+        lead=sched_lead,
+        last_outbound_dt=now - timedelta(days=35),
+        brain=brain_v2,
+        now=now,
+        enforce_max_age=True,
+    ) is True
+
+    # 3. Niche-aware value copy (no "subir minha mensagem", masculine prepositions applied)
+    ac_lead = Lead(
+        id='ac-fu-1',
+        company_name='Centro do Ar Condicionado',
+        niche='Ar-condicionado',
+        city='Vitória da Conquista, BA',
+        phone='5577998110003',
+        diagnostic='sem_site',
+    )
+    for step in (1, 2, 3):
+        msg = choose_followup_message(ac_lead, brain_v2, step_number=step, seed=step)
+        assert 'subir minha mensagem' not in msg.lower()
+        assert 'da Centro do Ar' not in msg
+        assert 'na Centro do Ar' not in msg
+
+    # 4. Welcome-bot tightening: PRO PELE greeting bot must classify as 'so_bot', NOT 'sumiu_conversa'
+    welcome_bot_lead = Lead(
+        id='wbot-1',
+        company_name='PRO PELE Clínica de Estética',
+        niche='Clínica de Estética',
+        city='Vitória da Conquista, BA',
+        phone='5577998110004',
+        diagnostic='so_instagram',
+        stage='em_conversa_ia',
+        ai_active=True,
+        messages=[
+            Message(id='wb1', lead_id='wbot-1', sender='ai', text='Olá! Vi a clínica no Google.', created_at=now - timedelta(days=3)),
+            Message(
+                id='wb2',
+                lead_id='wbot-1',
+                sender='lead',
+                text='Bem-vindo à Pro Pele! É um prazer recebê-lo em nossa clínica. Nossa equipe de especialistas está pronta para ajudar.',
+                created_at=now - timedelta(days=3) + timedelta(seconds=25),
+            ),
+        ],
+    )
+    wb_class = classify_lead_silence(welcome_bot_lead)
+    assert wb_class is not None and wb_class[0] == 'so_bot'
+
+    # 5. Full API & worker integration: schedule endpoint, ai-draft endpoint, quota reservation, recovery rate
+    three_days_ago = now - timedelta(days=3)
+    async with session_factory() as db:
+        lead_sched = Lead(
+            company_name='Werner Odontologia',
+            niche='Clínica Odontológica',
+            city='Vitória da Conquista, BA',
+            phone='5577998110010',
+            diagnostic='so_instagram',
+            stage='em_conversa_ia',
+            ai_active=True,
+            last_message_at=three_days_ago,
+        )
+        lead_recovered = Lead(
+            company_name='Clínica Recuperada',
+            niche='Clínica Odontológica',
+            city='Itabuna, BA',
+            phone='5573998110011',
+            diagnostic='sem_site',
+            stage='assumir_conversa',
+            ai_active=False,
+            followup_count=1,
+            last_followup_at=three_days_ago,
+            last_message_at=now - timedelta(hours=2),
+        )
+        lead_new_1 = Lead(
+            company_name='Empresa Fila 1',
+            niche='Ar-condicionado',
+            city='Ilhéus, BA',
+            phone='5573998110012',
+            diagnostic='sem_site',
+            stage='na_fila',
+            ai_active=True,
+        )
+        lead_new_2 = Lead(
+            company_name='Empresa Fila 2',
+            niche='Ar-condicionado',
+            city='Ilhéus, BA',
+            phone='5573998110013',
+            diagnostic='sem_site',
+            stage='na_fila',
+            ai_active=True,
+        )
+        db.add_all([lead_sched, lead_recovered, lead_new_1, lead_new_2])
+        await db.flush()
+        db.add_all(
+            [
+                Message(lead_id=lead_sched.id, sender='ai', text='Olá!', created_at=three_days_ago - timedelta(minutes=10)),
+                Message(lead_id=lead_sched.id, sender='lead', text='Investimento só em fevereiro', created_at=three_days_ago - timedelta(minutes=5)),
+                Message(lead_id=lead_sched.id, sender='ai', text='Combinado! Te chamo em fevereiro.', created_at=three_days_ago),
+                Message(lead_id=lead_recovered.id, sender='ai', text='Follow-up enviado', created_at=three_days_ago),
+                Message(lead_id=lead_recovered.id, sender='lead', text='Oi! Pode mandar a prévia sim.', created_at=now - timedelta(hours=2)),
+            ]
+        )
+        await db.commit()
+        sched_id = lead_sched.id
+        new1_id = lead_new_1.id
+        new2_id = lead_new_2.id
+
+    async with AsyncClient(transport=transport, base_url='http://test') as client:
+        # Configure 24h hours, max_daily=3, reserved followup_daily_quota=2 -> initial cap = 1!
+        r_b = await client.get('/api/v1/settings/brain')
+        bp = r_b.json()
+        bp['allowed_start_time'] = '00:00'
+        bp['allowed_end_time'] = '23:59'
+        bp['max_daily_messages'] = 3
+        await client.put('/api/v1/settings/brain', json=bp)
+
+        r_fs = await client.put(
+            '/api/v1/followups/settings',
+            json={
+                'followup_enabled': True,
+                'followup_next_day': True,
+                'followup_delay_hours': 24,
+                'max_followups': 3,
+                'followup_auto_no_interest': False,
+                'followup_cadence_days': [2, 5, 8],
+                'followup_daily_quota': 2,
+                'followup_window_start': '00:00',
+                'followup_window_end': '23:59',
+                'followup_ai_enabled': True,
+                'followup_templates': [],
+            },
+        )
+        assert r_fs.status_code == 200
+        assert r_fs.json()['followup_cadence_days'] == [2, 5, 8]
+        assert r_fs.json()['followup_daily_quota'] == 2
+
+        # Schedule Werner for future -> moves to waiting & scheduled_count == 1
+        future_iso = (now + timedelta(days=45)).isoformat()
+        r_sch = await client.patch(
+            f'/api/v1/followups/{sched_id}/schedule',
+            json={'next_followup_at': future_iso},
+        )
+        assert r_sch.status_code == 200
+        r_ov = await client.get('/api/v1/followups')
+        ov = r_ov.json()
+        assert ov['scheduled_count'] == 1
+        assert ov['recovered_count'] == 1
+        assert ov['recovery_rate'] == 100
+        cand_sched = next(c for c in ov['candidates'] if c['lead_id'] == sched_id)
+        assert cand_sched['status'] == 'waiting'
+        assert cand_sched['is_scheduled'] is True
+
+        # AI draft endpoint returns clean fallback when offline (no API key)
+        r_draft = await client.post(f'/api/v1/followups/{sched_id}/ai-draft')
+        assert r_draft.status_code == 200
+        assert len(r_draft.json()['message_text']) > 20
+
+        # Quota split: enqueue 2 initial leads -> only 1 sends (cap = 3 - 2 = 1), 2nd stays in queue!
+        await redis_service.set_worker_running(True)
+        await redis_service.enqueue_lead(new1_id)
+        await redis_service.enqueue_lead(new2_id)
+        d1 = await process_one_dispatch(
+            session_factory=session_factory,
+            redis_service=redis_service,
+            evolution_service=evolution_mock,
+            min_global_gap_sec=0,
+        )
+        assert d1 > 0
+        await process_one_dispatch(
+            session_factory=session_factory,
+            redis_service=redis_service,
+            evolution_service=evolution_mock,
+            min_global_gap_sec=0,
+        )
+        r_n2 = await client.get(f'/api/v1/leads/{new2_id}')
+        assert r_n2.json()['stage'] == 'na_fila'
+
+        # Reschedule Werner to due (past) -> process_one_followup sends using reserved quota & clears next_followup_at!
+        past_iso = (now - timedelta(minutes=5)).isoformat()
+        await client.patch(
+            f'/api/v1/followups/{sched_id}/schedule',
+            json={'next_followup_at': past_iso},
+        )
+        fu_delay = await process_one_followup(
+            session_factory=session_factory,
+            redis_service=redis_service,
+            evolution_service=evolution_mock,
+            now=now,
+            min_global_gap_sec=0,
+        )
+        assert fu_delay > 0
+        r_w = await client.get(f'/api/v1/leads/{sched_id}')
+        assert r_w.json()['followup_count'] == 1
+        assert r_w.json()['next_followup_at'] is None
+        r_ov2 = await client.get('/api/v1/followups')
+        assert r_ov2.json()['followups_sent_today'] == 1
+
+
+
 
 
 

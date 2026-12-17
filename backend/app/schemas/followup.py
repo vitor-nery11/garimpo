@@ -16,6 +16,11 @@ class FollowupSettingsSchema(BaseModel):
     followup_delay_hours: int = Field(default=24, ge=4, le=168)
     max_followups: int = Field(default=2, ge=1, le=5)
     followup_auto_no_interest: bool = False
+    followup_cadence_days: list[int] = Field(default_factory=list)
+    followup_daily_quota: int = Field(default=0, ge=0, le=100)
+    followup_window_start: str = ''
+    followup_window_end: str = ''
+    followup_ai_enabled: bool = True
     followup_templates: list[MessageTemplateSchema] = Field(default_factory=list)
 
 
@@ -35,6 +40,8 @@ class FollowupCandidateOut(BaseModel):
     hours_since_last_outbound: float
     last_outbound_at: datetime
     last_followup_at: datetime | None = None
+    next_followup_at: datetime | None = None
+    is_scheduled: bool = False
     last_message_text: str
     preview_message: str
 
@@ -45,6 +52,10 @@ class FollowupOverviewOut(BaseModel):
     waiting_count: int
     queued_count: int
     completed_count: int
+    scheduled_count: int = 0
+    recovered_count: int = 0
+    recovery_rate: int = 0
+    followups_sent_today: int = 0
     candidates: list[FollowupCandidateOut] = Field(default_factory=list)
 
 
@@ -67,3 +78,14 @@ class FollowupSendNowResponse(BaseModel):
     lead_id: str
     followup_count: int
     message_text: str
+
+
+class FollowupScheduleRequest(BaseModel):
+    next_followup_at: datetime | None = None
+
+
+class FollowupAiDraftResponse(BaseModel):
+    lead_id: str
+    message_text: str
+    provider_used: str
+    model_used: str

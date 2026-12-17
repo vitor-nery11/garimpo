@@ -46,6 +46,9 @@ class Lead(Base):
     last_followup_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    next_followup_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True, index=True
+    )
     meeting_scheduled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     meeting_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
@@ -107,6 +110,13 @@ class BrainSettings(Base):
     followup_delay_hours: Mapped[int] = mapped_column(Integer, nullable=False, default=24)
     max_followups: Mapped[int] = mapped_column(Integer, nullable=False, default=2)
     followup_auto_no_interest: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    followup_cadence_days: Mapped[list[int]] = mapped_column(
+        JSON, nullable=False, default=list
+    )
+    followup_daily_quota: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    followup_window_start: Mapped[str] = mapped_column(String(10), nullable=False, default='')
+    followup_window_end: Mapped[str] = mapped_column(String(10), nullable=False, default='')
+    followup_ai_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     followup_templates: Mapped[list[dict[str, str]]] = mapped_column(
         JSON, nullable=False, default=list
     )

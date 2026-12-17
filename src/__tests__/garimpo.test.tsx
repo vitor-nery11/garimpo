@@ -367,4 +367,65 @@ describe('Garimpo frontend core', () => {
     fireEvent.click(screen.getByRole('button', { name: /Abrir Kanban/i }));
     expect(onOpenKanban).toHaveBeenCalledTimes(1);
   });
+
+  it('maps Follow-up v2 spaced cadence, reserved quota, AI draft, recovery rate, and scheduled return date', () => {
+    const overview = mapApiFollowupOverview({
+      settings: {
+        followup_enabled: false,
+        followup_next_day: true,
+        followup_delay_hours: 24,
+        max_followups: 3,
+        followup_auto_no_interest: false,
+        followup_cadence_days: [2, 5, 8],
+        followup_daily_quota: 10,
+        followup_window_start: '14:00',
+        followup_window_end: '17:30',
+        followup_ai_enabled: true,
+        followup_templates: [],
+      },
+      ready_count: 4,
+      waiting_count: 10,
+      queued_count: 0,
+      completed_count: 1,
+      scheduled_count: 2,
+      recovered_count: 3,
+      recovery_rate: 25,
+      followups_sent_today: 5,
+      candidates: [
+        {
+          lead_id: 'lead-werner',
+          company_name: 'Werner Odontologia',
+          niche: 'Clínica Odontológica',
+          city: 'Vitória da Conquista, BA',
+          phone: '5577999000010',
+          diagnostic: 'so_instagram',
+          stage: 'em_conversa_ia',
+          silence_reason: 'sumiu_conversa',
+          status: 'waiting',
+          followup_count: 0,
+          max_followups: 3,
+          next_step: 1,
+          hours_since_last_outbound: 48,
+          last_outbound_at: '2026-12-15T14:00:00Z',
+          last_followup_at: null,
+          next_followup_at: '2027-02-01T17:00:00Z',
+          is_scheduled: true,
+          last_message_text: 'Investimento só em fevereiro',
+          preview_message: 'Oi! Retomando nossa conversa.',
+        },
+      ],
+    });
+
+    expect(overview.settings.followupCadenceDays).toEqual([2, 5, 8]);
+    expect(overview.settings.followupDailyQuota).toBe(10);
+    expect(overview.settings.followupWindowStart).toBe('14:00');
+    expect(overview.settings.followupWindowEnd).toBe('17:30');
+    expect(overview.settings.followupAiEnabled).toBe(true);
+    expect(overview.scheduledCount).toBe(2);
+    expect(overview.recoveredCount).toBe(3);
+    expect(overview.recoveryRate).toBe(25);
+    expect(overview.followupsSentToday).toBe(5);
+    expect(overview.candidates[0].isScheduled).toBe(true);
+    expect(overview.candidates[0].nextFollowupAt).toBe('2027-02-01T17:00:00Z');
+  });
 });
