@@ -18,7 +18,13 @@ from app.schemas.lead import (
 )
 from app.services.defaults import get_or_create_brain_settings, is_within_business_hours
 from app.services.evolution_service import EvolutionService
+from app.services.followup_service import _is_welcome_bot_text
 from app.services.redis_service import RedisService
+from app.services.sdr.guards import (
+    detect_ivr_commercial_option,
+    is_away_or_wait_auto_reply,
+    is_bot_loop_or_deadend_ivr,
+)
 
 router = APIRouter(tags=['Dashboard & Worker'])
 
@@ -87,18 +93,75 @@ async def get_dashboard(
         ).scalar()
         or 0
     )
-    replied_leads_count = int(
-        (
-            await db.execute(
-                select(func.count(func.distinct(Message.lead_id))).where(
-                    Message.sender == 'lead'
-                )
-            )
-        ).scalar()
-        or 0
+    replied_lead_ids_res = await db.execute(
+        select(func.distinct(Message.lead_id)).where(Message.sender == 'lead')
     )
+    replied_lead_ids = [row[0] for row in replied_lead_ids_res.all()]
+    replied_leads_count = len(replied_lead_ids)
+
+    human_replied_leads_count = 0
+    bot_only_leads_count = 0
+    if replied_lead_ids:
+        replied_leads_res = await db.execute(
+            select(Lead)
+            .options(selectinload(Lead.messages))
+            .where(Lead.id.in_(replied_lead_ids))
+        )
+        for rlead in replied_leads_res.scalars().all():
+            if (
+                rlead.stage in ('assumir_conversa', 'proposta_fechado')
+                or rlead.meeting_scheduled
+                or rlead.deal_closed
+            ):
+                human_replied_leads_count += 1
+                continue
+            msgs_sorted = sorted(
+                list(rlead.messages or []),
+                key=lambda m: (
+                    m.created_at.replace(tzinfo=timezone.utc)
+                    if m.created_at and m.created_at.tzinfo is None
+                    else (m.created_at or datetime.min.replace(tzinfo=timezone.utc))
+                ),
+            )
+            lead_msgs = [m for m in msgs_sorted if m.sender == 'lead']
+            has_human = False
+            for lm in lead_msgs:
+                lm_dt = (
+                    lm.created_at.replace(tzinfo=timezone.utc)
+                    if lm.created_at and lm.created_at.tzinfo is None
+                    else (lm.created_at or datetime.min.replace(tzinfo=timezone.utc))
+                )
+                sub_hist = [
+                    m
+                    for m in msgs_sorted
+                    if (
+                        m.created_at.replace(tzinfo=timezone.utc)
+                        if m.created_at and m.created_at.tzinfo is None
+                        else (m.created_at or datetime.min.replace(tzinfo=timezone.utc))
+                    )
+                    <= lm_dt
+                ]
+                is_bot = (
+                    is_away_or_wait_auto_reply(sub_hist, brain.handoff_triggers)
+                    or is_bot_loop_or_deadend_ivr(sub_hist)
+                    or (detect_ivr_commercial_option(sub_hist) is not None)
+                    or _is_welcome_bot_text(lm.text)
+                )
+                if not is_bot:
+                    has_human = True
+                    break
+            if has_human:
+                human_replied_leads_count += 1
+            else:
+                bot_only_leads_count += 1
+
     overall_response_rate = (
         round((replied_leads_count / contacted_leads_count) * 100)
+        if contacted_leads_count > 0
+        else 0
+    )
+    human_response_rate = (
+        round((human_replied_leads_count / contacted_leads_count) * 100)
         if contacted_leads_count > 0
         else 0
     )
@@ -207,8 +270,11 @@ async def get_dashboard(
         messages_sent_today=sent_today,
         replies_received_today=replies_today,
         replied_leads_count=replied_leads_count,
+        human_replied_leads_count=human_replied_leads_count,
+        bot_only_leads_count=bot_only_leads_count,
         response_rate=response_rate,
         overall_response_rate=overall_response_rate,
+        human_response_rate=human_response_rate,
         hot_leads_count=stage_counts.get('assumir_conversa', 0),
         transferred_to_human_count=transferred_to_human_count,
         qualified_leads_count=qualified_leads_count,

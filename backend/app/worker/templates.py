@@ -313,6 +313,8 @@ def _niche_pain_variations(
     diagnostic: str,
     is_solo: bool,
     has_good_rating: bool = False,
+    rating: float | None = None,
+    reviews_count: int | None = None,
 ) -> list[str] | None:
     """Return pain-driven anti-ban opening variations for specialized niches with Rebeca intro & safe rating guard."""
     channel_hint = (
@@ -320,7 +322,11 @@ def _niche_pain_variations(
         if diagnostic == 'so_instagram'
         else 'direto pelo WhatsApp do perfil'
     )
-    rating_note = ', com ótimas avaliações no Google' if has_good_rating else ''
+    if has_good_rating and rating is not None and (reviews_count or 0) >= 8:
+        rating_str = f'{rating:.1f}'.replace('.', ',')
+        rating_note = f', com nota {rating_str} ({int(reviews_count or 0)} avaliações no Google)'
+    else:
+        rating_note = ''
 
     if any(k in niche_low for k in ('odonto', 'dent', 'ortodon', 'implant')):
         if is_solo:
@@ -417,7 +423,7 @@ def _niche_pain_variations(
     if any(k in niche_low for k in ('estet', 'estét', 'salao', 'salão', 'barbear')):
         variations = [
             (
-                f'Oi! {DEFAULT_SENDER_INTRO} Vi o perfil {prep_de} {short_name} em {short_city} no Google '
+                f'Oi! {DEFAULT_SENDER_INTRO} Vi o perfil {prep_de} {short_name} em {short_city} no Google{rating_note} '
                 f'({channel_hint}). Uma curiosidade: quando alguém chama à noite ou no domingo pra marcar '
                 f'horário, vocês conseguem responder na hora ou acaba ficando pro outro dia?'
             ),
@@ -471,7 +477,7 @@ def _niche_pain_variations(
         variations = [
             (
                 f'Oi, tudo bem? {DEFAULT_SENDER_INTRO} Pesquisando {niche_natural} em {short_city} '
-                f'encontrei {art} {short_name} no Google ({channel_hint}). Uma curiosidade: quando um '
+                f'encontrei {art} {short_name} no Google{rating_note} ({channel_hint}). Uma curiosidade: quando um '
                 f'cliente novo pede orçamento, ele costuma pedir fotos de serviços anteriores antes de fechar?'
             ),
             (
@@ -516,6 +522,11 @@ def choose_first_message(
         lead.rating is not None
         and lead.rating >= 4.5
         and (lead.reviews_count or 0) >= 8
+    )
+    rating_proof = (
+        f' com nota {f"{lead.rating:.1f}".replace(".", ",")} ({int(lead.reviews_count or 0)} avaliações no Google)'
+        if has_good_rating and lead.rating is not None
+        else ''
     )
     is_solo = is_personal_professional_name(lead.company_name, short_city)
     art = article_for_company(short_name)
@@ -608,6 +619,8 @@ def choose_first_message(
             diagnostic=lead.diagnostic,
             is_solo=is_solo,
             has_good_rating=has_good_rating,
+            rating=lead.rating,
+            reviews_count=lead.reviews_count,
         )
         if niche_pain_pool:
             return niche_pain_pool[rot_idx % len(niche_pain_pool)]
@@ -617,7 +630,7 @@ def choose_first_message(
         ig_variations = (
             [
                 (
-                    f'Olá, {short_name}! Tudo bem? {DEFAULT_SENDER_INTRO} Vi seu perfil no Google em {short_city} e notei '
+                    f'Olá, {short_name}! Tudo bem? {DEFAULT_SENDER_INTRO} Vi seu perfil no Google em {short_city}{rating_proof} e notei '
                     f'que ele direciona pro Instagram/link externo em vez de um site próprio. '
                     f'Você sente que perde parte de quem pesquisa direto no Google ou já capta bem por lá?'
                 ),
@@ -645,7 +658,7 @@ def choose_first_message(
             if is_solo
             else [
                 (
-                    f'Olá! Tudo bem? {DEFAULT_SENDER_INTRO} Vi o perfil {prep_de} {short_name} no Google em {short_city} '
+                    f'Olá! Tudo bem? {DEFAULT_SENDER_INTRO} Vi o perfil {prep_de} {short_name} no Google em {short_city}{rating_proof} '
                     f'e notei que o link direciona pro Instagram/página externa. Vocês sentem que '
                     f'perdem parte de quem busca direto no Google ou hoje já captam bem esse público?'
                 ),
@@ -709,7 +722,7 @@ def choose_first_message(
         )
         fallbacks = (
             [
-                f'{intro_greeting} Encontrei seu perfil aqui em {short_city} no Google e notei que ainda está sem site oficial vinculado. Hoje a maioria dos clientes chega por indicação mesmo?',
+                f'{intro_greeting} Encontrei seu perfil aqui em {short_city} no Google{rating_proof} e notei que ainda está sem site oficial vinculado. Hoje a maioria dos clientes chega por indicação mesmo?',
                 f'{intro_greeting} Vi seu perfil no Google Maps aqui em {short_city} e notei que ainda está sem site próprio vinculado. Pergunta rápida sem compromisso: hoje você tem interesse em atrair mais contatos vindos do Google ou a agenda já está no limite?',
                 f'Oi, {short_name}! {DEFAULT_SENDER_INTRO} Pesquisando {niche_natural} em {short_city} encontrei seu perfil no Google, mas sem link de site próprio. Quem te acha pelo Google hoje já chama pronto pra agendar ou costuma chegar cheio de dúvidas?',
                 f'Olá, {short_name}, tudo certo? {DEFAULT_SENDER_INTRO} Vi seu perfil no Google Maps em {short_city} sem página oficial conectada. Hoje sua captação de novos clientes depende mais de indicação e redes sociais?',
@@ -717,7 +730,7 @@ def choose_first_message(
             ]
             if is_solo
             else [
-                f'{intro_greeting} no Google e notei que o perfil ainda está sem um site oficial vinculado. Hoje a maioria dos clientes chega por indicação e redes sociais mesmo?',
+                f'{intro_greeting} no Google{rating_proof} e notei que o perfil ainda está sem um site oficial vinculado. Hoje a maioria dos clientes chega por indicação e redes sociais mesmo?',
                 f'Olá! {DEFAULT_SENDER_INTRO} Vi {art} {short_name} no Google Maps aqui em {short_city} e notei que ainda não têm um site próprio ligado ao perfil. Pergunta rápida sem compromisso: hoje vocês têm interesse em atrair mais pedidos vindos do Google ou a agenda já está no limite?',
                 f'Oi, pessoal {prep_de} {short_name}! {DEFAULT_SENDER_INTRO} Pesquisando {niche_natural} em {short_city} encontrei o perfil de vocês no Google, mas sem site oficial vinculado. Hoje a maioria dos contatos chega por indicação e Instagram mesmo?',
                 f'Olá, tudo bem? {DEFAULT_SENDER_INTRO} Encontrei {art} {short_name} no Google em {short_city} e vi que o perfil ainda não leva para um site próprio. Quem encontra vocês pelo Google hoje já chega pronto pra agendar ou costuma tirar muitas dúvidas antes?',

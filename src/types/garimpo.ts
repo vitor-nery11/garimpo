@@ -4,6 +4,8 @@ export type LeadTemperature = 'quente' | 'morno' | 'frio';
 
 export type BusinessStatus = 'active' | 'closed';
 
+export type GatekeeperRisk = 'baixo' | 'medio' | 'alto';
+
 export type FunnelStage =
   | 'na_fila'
   | 'abordado'
@@ -73,6 +75,8 @@ export interface ProspectingCandidate {
   businessStatus?: BusinessStatus;
   leadScore: number;
   temperature: LeadTemperature;
+  likelyOwnerDirect?: boolean;
+  gatekeeperRisk?: GatekeeperRisk;
   scoreReasons: string[];
 }
 
@@ -81,6 +85,7 @@ export interface ProspectingSearchOptions {
   auditWebsites?: boolean;
   skipAlreadyContacted?: boolean;
   verifyWhatsapp?: boolean;
+  prioritizeOwnerDirect?: boolean;
 }
 
 export interface DismissedProspect {
@@ -158,7 +163,10 @@ export interface DailyStats {
   messagesSentToday: number;
   repliesReceivedToday: number;
   repliedLeadsCount: number;
+  humanRepliedLeadsCount?: number;
+  botOnlyLeadsCount?: number;
   overallResponseRate: number;
+  humanResponseRate?: number;
   transferredToHumanCount: number;
   qualifiedLeadsCount: number;
   proposalLeadsCount: number;

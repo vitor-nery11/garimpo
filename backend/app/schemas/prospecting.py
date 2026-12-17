@@ -7,6 +7,7 @@ from app.schemas.lead import SiteDiagnostic
 
 LeadTemperature = Literal['quente', 'morno', 'frio']
 BusinessStatus = Literal['active', 'closed']
+GatekeeperRisk = Literal['baixo', 'medio', 'alto']
 
 
 class ProspectingSearchRequest(BaseModel):
@@ -17,6 +18,7 @@ class ProspectingSearchRequest(BaseModel):
     audit_websites: bool = False
     skip_already_contacted: bool = True
     verify_whatsapp: bool = True
+    prioritize_owner_direct: bool = False
 
 
 class ProspectingCandidateOut(BaseModel):
@@ -41,6 +43,8 @@ class ProspectingCandidateOut(BaseModel):
     business_status: BusinessStatus = 'active'
     lead_score: int = Field(default=50, ge=0, le=100)
     temperature: LeadTemperature = 'morno'
+    likely_owner_direct: bool = False
+    gatekeeper_risk: GatekeeperRisk = 'medio'
     score_reasons: list[str] = Field(default_factory=list)
 
 

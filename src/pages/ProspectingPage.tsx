@@ -133,6 +133,7 @@ export function ProspectingPage() {
   const [auditWebsites, setAuditWebsites] = useState<boolean>(true);
   const [skipAlreadyContacted, setSkipAlreadyContacted] = useState<boolean>(true);
   const [verifyWhatsapp, setVerifyWhatsapp] = useState<boolean>(false);
+  const [prioritizeOwnerDirect, setPrioritizeOwnerDirect] = useState<boolean>(true);
   const [showAdvancedOptions, setShowAdvancedOptions] = useState<boolean>(false);
 
   const todayCount = useMemo(() => {
@@ -146,13 +147,14 @@ export function ProspectingPage() {
 
   const activeOptionsSummary = useMemo(() => {
     const labels: string[] = [];
+    if (prioritizeOwnerDirect) labels.push('Dono direto');
     if (skipAlreadyContacted) labels.push('Só inéditos');
     if (auditWebsites) labels.push('Auditar sites');
     if (onlyHot) labels.push('Só quentes');
     if (verifyWhatsapp) labels.push('WA em lote');
     else labels.push('Anti-ban 1-a-1');
     return labels;
-  }, [skipAlreadyContacted, auditWebsites, onlyHot, verifyWhatsapp]);
+  }, [prioritizeOwnerDirect, skipAlreadyContacted, auditWebsites, onlyHot, verifyWhatsapp]);
 
   const matchingTerritory = useMemo(() => {
     const cNorm = normalizeTerritoryText(city, true);
@@ -259,6 +261,7 @@ export function ProspectingPage() {
       auditWebsites,
       skipAlreadyContacted,
       verifyWhatsapp,
+      prioritizeOwnerDirect,
     });
   };
 
@@ -272,6 +275,7 @@ export function ProspectingPage() {
       auditWebsites,
       skipAlreadyContacted: true,
       verifyWhatsapp,
+      prioritizeOwnerDirect,
     });
   };
 
@@ -290,6 +294,7 @@ export function ProspectingPage() {
       auditWebsites,
       skipAlreadyContacted: true,
       verifyWhatsapp,
+      prioritizeOwnerDirect,
     });
   };
 
@@ -561,6 +566,17 @@ export function ProspectingPage() {
             {/* Collapsible Search Strategy Options */}
             {showAdvancedOptions && (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 rounded-md bg-[#191919] border border-[#2C2C2C] p-3">
+                <label className="inline-flex items-center gap-2 text-xs text-[#DFDFDD] cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={prioritizeOwnerDirect}
+                    onChange={(e) => setPrioritizeOwnerDirect(e.target.checked)}
+                    className="w-3.5 h-3.5 rounded accent-[#7CC49A] cursor-pointer"
+                  />
+                  <ShieldCheck className="w-3.5 h-3.5 text-[#7CC49A] shrink-0" />
+                  <span>Priorizar Dono Direto (evitar recepção/URA e grandes redes)</span>
+                </label>
+
                 <label className="inline-flex items-center gap-2 text-xs text-[#DFDFDD] cursor-pointer select-none">
                   <input
                     type="checkbox"
@@ -945,10 +961,20 @@ export function ProspectingPage() {
                         </td>
 
                         <td className="py-3 px-3 align-top">
-                          <div className="flex items-center gap-1.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
                             <span className="font-medium text-[#EFEFEF] leading-snug">
                               {candidate.companyName}
                             </span>
+                            {candidate.likelyOwnerDirect && (
+                              <span className="px-1.5 py-0.5 rounded text-[10.5px] font-medium bg-[#1F3329] text-[#7CC49A] border border-[#2E523F]">
+                                Dono direto
+                              </span>
+                            )}
+                            {candidate.gatekeeperRisk === 'alto' && (
+                              <span className="px-1.5 py-0.5 rounded text-[10.5px] font-medium bg-[#392E1E] text-[#E9B96E] border border-[#524024]">
+                                Recepção/URA
+                              </span>
+                            )}
                             <a
                               href={mapsHref}
                               target="_blank"

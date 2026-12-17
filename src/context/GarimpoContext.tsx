@@ -312,7 +312,10 @@ export function GarimpoProvider({ children }: { children: ReactNode }) {
         messagesSentToday: m.messages_sent_today,
         repliesReceivedToday: m.replies_received_today,
         repliedLeadsCount: m.replied_leads_count ?? 0,
+        humanRepliedLeadsCount: m.human_replied_leads_count ?? m.replied_leads_count ?? 0,
+        botOnlyLeadsCount: m.bot_only_leads_count ?? 0,
         overallResponseRate: m.overall_response_rate ?? m.response_rate,
+        humanResponseRate: m.human_response_rate ?? m.overall_response_rate ?? m.response_rate,
         transferredToHumanCount: m.transferred_to_human_count ?? m.hot_leads_count,
         qualifiedLeadsCount:
           m.qualified_leads_count ??
@@ -362,7 +365,10 @@ export function GarimpoProvider({ children }: { children: ReactNode }) {
       contactedLeadsCount: contacted,
       uncontactedLeadsCount: uncontacted,
       repliedLeadsCount: repliedCount,
+      humanRepliedLeadsCount: repliedCount,
+      botOnlyLeadsCount: 0,
       overallResponseRate: contacted > 0 ? Math.round((repliedCount / contacted) * 100) : 0,
+      humanResponseRate: contacted > 0 ? Math.round((repliedCount / contacted) * 100) : 0,
       transferredToHumanCount: transferred,
       qualifiedLeadsCount: qualified,
       proposalLeadsCount: proposal,

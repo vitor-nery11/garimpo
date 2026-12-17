@@ -95,8 +95,11 @@ class DailyMetricsOut(BaseModel):
     messages_sent_today: int
     replies_received_today: int
     replied_leads_count: int = 0
+    human_replied_leads_count: int = 0
+    bot_only_leads_count: int = 0
     response_rate: int
     overall_response_rate: int = 0
+    human_response_rate: int = 0
     hot_leads_count: int
     transferred_to_human_count: int = 0
     qualified_leads_count: int = 0

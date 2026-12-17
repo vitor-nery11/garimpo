@@ -127,7 +127,10 @@ async def _execute_prospecting_pipeline(
         if on_progress:
             await on_progress(86, 'scoring', 'Calculando score de conversão e ranqueando...')
 
-        candidates = score_and_rank_candidates(candidates)
+        candidates = score_and_rank_candidates(
+            candidates,
+            prioritize_owner_direct=payload.prioritize_owner_direct,
+        )
 
         if payload.only_hot:
             hot_only = [

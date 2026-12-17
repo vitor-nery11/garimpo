@@ -2281,17 +2281,17 @@ async def test_rag_knowledge_base_crud_retrieval_niche_isolation_and_brain_simul
         # 1. Seed starter knowledge cards (idempotent on second call)
         r_seed = await client.post('/api/v1/knowledge/seed-defaults')
         assert r_seed.status_code == 200
-        assert r_seed.json()['created_count'] == 11
+        assert r_seed.json()['created_count'] == 12
         assert r_seed.json()['skipped_count'] == 0
 
         r_seed_again = await client.post('/api/v1/knowledge/seed-defaults')
         assert r_seed_again.status_code == 200
         assert r_seed_again.json()['created_count'] == 0
-        assert r_seed_again.json()['skipped_count'] == 11
+        assert r_seed_again.json()['skipped_count'] == 12
 
         r_list = await client.get('/api/v1/knowledge')
         assert r_list.status_code == 200
-        assert len(r_list.json()) == 11
+        assert len(r_list.json()) == 12
 
         r_oferta1 = await client.post(
             '/api/v1/knowledge/search',
@@ -3168,8 +3168,8 @@ async def test_rebeca_audio_handoff_phone_source_optout_blacklist_and_new_rag_ca
     assert '😊' not in msg_good
     assert '😊' not in (reply_day or '')
     assert '😊' not in (reply_night or '')
-    assert 'com ótimas avaliações no google' in msg_good.lower()
-    assert 'ótimas avaliações' not in msg_none.lower()
+    assert 'com nota 4,9 (42 avaliações no google)' in msg_good.lower()
+    assert 'avaliações no google' not in msg_none.lower()
 
     from app.services.sdr.guards import sanitize_ai_reply
     assert sanitize_ai_reply('Olá! Aqui é a Rebeca 😊 Tudo bem? 😅') == 'Olá! Aqui é a Rebeca Tudo bem?'
@@ -3812,6 +3812,152 @@ async def test_followup_v2_spaced_cadence_niche_copy_welcome_bot_schedule_quota_
         assert r_w.json()['next_followup_at'] is None
         r_ov2 = await client.get('/api/v1/followups')
         assert r_ov2.json()['followups_sent_today'] == 1
+
+
+@pytest.mark.asyncio
+async def test_anti_gatekeeper_human_reply_rate_owner_direct_scoring_rag_and_social_proof(
+    test_env,
+):
+    from datetime import datetime, timedelta, timezone
+    from app.models.lead import BrainSettings, Lead, Message
+    from app.schemas.prospecting import ProspectingCandidateOut
+    from app.services.prospecting.scoring import score_and_rank_candidates
+    from app.services.rag_service import DEFAULT_KNOWLEDGE_SEEDS
+    from app.services.sdr.prompts import build_system_prompt
+    from app.worker.templates import choose_first_message
+
+    app = test_env['app']
+    session_factory = test_env['session_factory']
+    transport = ASGITransport(app=app)
+    now = datetime.now(timezone.utc)
+
+    # 1. Dashboard separates real human replies from pure bot/URA auto-replies
+    async with session_factory() as db:
+        l_human = Lead(
+            company_name='Clínica Resposta Humana',
+            niche='Clínica Odontológica',
+            city='Ilhéus, BA',
+            phone='5573997000001',
+            stage='em_conversa_ia',
+            ai_active=True,
+            created_at=now,
+        )
+        l_bot = Lead(
+            company_name='Clínica Só Bot Welcome',
+            niche='Clínica de Estética',
+            city='Ilhéus, BA',
+            phone='5573997000002',
+            stage='em_conversa_ia',
+            ai_active=True,
+            created_at=now,
+        )
+        l_silent = Lead(
+            company_name='Clínica Silenciosa',
+            niche='Clínica de Estética',
+            city='Ilhéus, BA',
+            phone='5573997000003',
+            stage='abordado',
+            ai_active=True,
+            created_at=now,
+        )
+        db.add_all([l_human, l_bot, l_silent])
+        await db.flush()
+        db.add_all(
+            [
+                Message(lead_id=l_human.id, sender='ai', text='Olá!', created_at=now - timedelta(minutes=5)),
+                Message(lead_id=l_human.id, sender='lead', text='Oi, pode me explicar como funciona?', created_at=now - timedelta(minutes=2)),
+                Message(lead_id=l_bot.id, sender='ai', text='Olá!', created_at=now - timedelta(minutes=5)),
+                Message(
+                    lead_id=l_bot.id,
+                    sender='lead',
+                    text='Bem-vindo à Clínica! É um prazer recebê-lo. Nossa equipe de especialistas está pronta para ajudar.',
+                    created_at=now - timedelta(minutes=4),
+                ),
+            ]
+        )
+        await db.commit()
+
+    async with AsyncClient(transport=transport, base_url='http://test') as client:
+        r_dash = await client.get('/api/v1/dashboard')
+        assert r_dash.status_code == 200
+        m = r_dash.json()['metrics']
+        assert m['contacted_leads_count'] == 3
+        assert m['replied_leads_count'] == 2
+        assert m['human_replied_leads_count'] == 1
+        assert m['bot_only_leads_count'] == 1
+        assert m['human_response_rate'] == 33
+
+    # 2. Direct-to-Owner scoring ranks small solo/mobile owners above high-gatekeeper hospitals/big clinics
+    big_clinic = ProspectingCandidateOut(
+        id='big-1',
+        company_name='Centro Médico Integrado Conquista',
+        niche='Clínica Odontológica',
+        city='Vitória da Conquista, BA',
+        neighborhood='Centro',
+        phone='557734210001',
+        diagnostic='sem_site',
+        rating=4.8,
+        reviews_count=380,
+        has_whatsapp=True,
+    )
+    solo_owner = ProspectingCandidateOut(
+        id='solo-1',
+        company_name='Dra. Marina Lopes Odontologia',
+        niche='Clínica Odontológica',
+        city='Vitória da Conquista, BA',
+        neighborhood='Candeias',
+        phone='5577999112233',
+        diagnostic='sem_site',
+        rating=4.9,
+        reviews_count=42,
+        has_whatsapp=True,
+    )
+    ranked = score_and_rank_candidates([big_clinic, solo_owner], prioritize_owner_direct=True)
+    assert ranked[0].id == 'solo-1'
+    assert ranked[0].likely_owner_direct is True
+    assert ranked[0].gatekeeper_risk == 'baixo'
+    assert ranked[1].gatekeeper_risk == 'alto'
+    assert ranked[1].likely_owner_direct is False
+
+    # 3. Gatekeeper bypass protocol in system prompt & default RAG seeds
+    brain = BrainSettings(
+        id=1,
+        persona_prompt='Rebeca',
+        problem_solved='Sites e IA',
+        common_objections='',
+        handoff_triggers='preço, reunião',
+        templates=[],
+    )
+    sys_prompt = build_system_prompt(
+        Lead(
+            id='gk-1',
+            company_name='Clínica Modelo',
+            niche='Clínica Odontológica',
+            city='Itabuna, BA',
+            phone='5573999000099',
+            diagnostic='sem_site',
+            rating=4.9,
+            reviews_count=74,
+        ),
+        brain,
+    )
+    assert 'PROTOCOLO RECEPCIONISTA / ATENDENTE (GATEKEEPER' in sys_prompt
+    assert any('Recepcionista' in seed['title'] for seed in DEFAULT_KNOWLEDGE_SEEDS)
+
+    # 4. Verified Google Maps rating & reviews proof injected in opening when >= 4.5 and >= 8 reviews
+    rated_lead = Lead(
+        id='proof-1',
+        company_name='Clínica Prova Real',
+        niche='Clínica Odontológica',
+        city='Vitória da Conquista, BA',
+        phone='5577999000088',
+        diagnostic='so_instagram',
+        rating=4.9,
+        reviews_count=74,
+    )
+    openings = [choose_first_message(rated_lead, [], rot) for rot in range(3)]
+    assert any('4,9' in msg and '74 avaliações' in msg for msg in openings), openings
+
 
 
 

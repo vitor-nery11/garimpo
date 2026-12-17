@@ -278,9 +278,13 @@ export function DashboardPage() {
             icon={Clock}
           />
           <MetricCard
-            title="Taxa de resposta"
-            value={`${dailyStats.overallResponseRate}%`}
-            subtitle={`${dailyStats.repliedLeadsCount} responderam · hoje: ${responseRate}%`}
+            title="Resposta humana real"
+            value={`${dailyStats.humanResponseRate ?? dailyStats.overallResponseRate}%`}
+            subtitle={
+              (dailyStats.botOnlyLeadsCount ?? 0) > 0
+                ? `${dailyStats.humanRepliedLeadsCount ?? dailyStats.repliedLeadsCount} humanos · ${dailyStats.botOnlyLeadsCount} só bot/URA`
+                : `${dailyStats.humanRepliedLeadsCount ?? dailyStats.repliedLeadsCount} responderam · hoje: ${responseRate}%`
+            }
             icon={TrendingUp}
           />
         </div>

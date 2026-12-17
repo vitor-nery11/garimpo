@@ -221,6 +221,26 @@ DEFAULT_KNOWLEDGE_SEEDS: list[dict[str, str]] = [
             'respondemos amanhã a partir das 08:30. Pode ser?" e acione transferir_para_humano com o contexto.'
         ),
     },
+    {
+        'title': 'Playbook: Passar pela Recepcionista / Secretária (Gatekeeper)',
+        'category': 'objecao',
+        'niche_tag': '',
+        'content': (
+            'Gatilhos de recepcionista/atendente: "bom dia, sou a Ana/Eduarda/Amanda, como posso ajudar?", '
+            '"seria plano ou particular?", "qual procedimento deseja agendar?", "deseja marcar consulta?", '
+            '"vou passar pro responsável", "pode mandar por aqui que eu encaminho".\n'
+            '- NUNCA faça pitch comercial para a secretária — ela não decide compra e vê pitch como incômodo.\n'
+            '- Passo 1 (Pedir o decisor ou encaminhamento): "Oi [Nome], obrigado pelo retorno. Na verdade não é '
+            'agendamento — montei uma análise rápida de como vocês estão aparecendo no Google aqui na cidade e '
+            'queria direcionar pro doutor/responsável. Qual o nome dele ou você consegue encaminhar se eu mandar '
+            'um resumo curtinho de 3 linhas aqui?"\n'
+            '- Passo 2 (Quando ela aceitar encaminhar): mande um texto pronto para encaminhar, sem emojis, '
+            'endereçado ao dono/responsável, citando a avaliação real no Google (se houver), o ponto de melhoria '
+            '(sem site oficial / WhatsApp manual) e propondo enviar uma prévia gratuita sem compromisso.\n'
+            '- Se ela passar o contato/WhatsApp direto do responsável, agradeça e acione transferir_para_humano '
+            'registrando o nome e número do decisor no resumo.'
+        ),
+    },
 ]
 
 

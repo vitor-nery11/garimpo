@@ -10,6 +10,7 @@ import type {
   FollowupSettings,
   FollowupStatus,
   FunnelStage,
+  GatekeeperRisk,
   IntegrationErrors,
   KnowledgeCategory,
   KnowledgeDocument,
@@ -177,6 +178,8 @@ interface ApiCandidate {
   business_status?: BusinessStatus;
   lead_score?: number;
   temperature?: LeadTemperature;
+  likely_owner_direct?: boolean;
+  gatekeeper_risk?: GatekeeperRisk;
   score_reasons?: string[];
 }
 
@@ -237,8 +240,11 @@ export interface ApiDashboardResponse {
     messages_sent_today: number;
     replies_received_today: number;
     replied_leads_count?: number;
+    human_replied_leads_count?: number;
+    bot_only_leads_count?: number;
     response_rate: number;
     overall_response_rate?: number;
+    human_response_rate?: number;
     hot_leads_count: number;
     transferred_to_human_count?: number;
     qualified_leads_count?: number;
@@ -611,6 +617,8 @@ export function mapApiCandidate(dto: ApiCandidate): ProspectingCandidate {
     leadScore: dto.lead_score ?? (dto.diagnostic === 'possui_site' ? 30 : 70),
     temperature:
       dto.temperature ?? (dto.diagnostic === 'possui_site' ? 'frio' : 'morno'),
+    likelyOwnerDirect: Boolean(dto.likely_owner_direct),
+    gatekeeperRisk: dto.gatekeeper_risk ?? 'medio',
     scoreReasons: dto.score_reasons ?? [],
   };
 }
@@ -752,6 +760,7 @@ export const garimpoApi = {
         audit_websites: options?.auditWebsites ?? true,
         skip_already_contacted: options?.skipAlreadyContacted ?? true,
         verify_whatsapp: Boolean(options?.verifyWhatsapp),
+        prioritize_owner_direct: Boolean(options?.prioritizeOwnerDirect),
       }),
     });
     return {
@@ -827,6 +836,7 @@ export const garimpoApi = {
           audit_websites: options?.auditWebsites ?? true,
           skip_already_contacted: options?.skipAlreadyContacted ?? true,
           verify_whatsapp: Boolean(options?.verifyWhatsapp),
+          prioritize_owner_direct: Boolean(options?.prioritizeOwnerDirect),
         }),
       },
       240000

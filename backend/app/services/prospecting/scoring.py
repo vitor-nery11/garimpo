@@ -1,8 +1,9 @@
 import unicodedata
 
-from app.schemas.prospecting import LeadTemperature, ProspectingCandidateOut
+from app.schemas.prospecting import GatekeeperRisk, LeadTemperature, ProspectingCandidateOut
 from app.services.prospecting.phone import is_brazil_mobile_phone
 from app.services.prospecting.site_audit import CRITICAL_SITE_ISSUES, is_free_site_url
+from app.worker.templates import is_personal_professional_name
 
 KNOWN_FRANCHISE_KEYWORDS = (
     'odontocompany',
@@ -50,6 +51,46 @@ CLOSED_BUSINESS_MARKERS = (
     'temporarily closed',
 )
 
+HIGH_GATEKEEPER_STRUCTURE_KEYWORDS = (
+    'hospital',
+    'policlinica',
+    'centro medico',
+    'pronto socorro',
+    'laboratorio',
+    'diagnostico',
+    'shopping',
+    'rede ',
+    'franquia',
+    'unidades',
+    'holding',
+    'call center',
+)
+
+OWNER_DIRECT_NICHE_HINTS = (
+    'ar-condicionado',
+    'ar condicionado',
+    'refrigeracao',
+    'climatizacao',
+    'eletric',
+    'hidraulic',
+    'marcenaria',
+    'moveis',
+    'arquitet',
+    'engenheir',
+    'psicolog',
+    'nutricion',
+    'fisioterap',
+    'personal',
+    'barbear',
+    'salao',
+    'esteticista',
+    'harmoniz',
+    'manutencao',
+    'solar',
+    'chaveir',
+    'vidrac',
+)
+
 
 def _normalize_text(text: str) -> str:
     nfkd = unicodedata.normalize('NFKD', text or '')
@@ -62,7 +103,11 @@ def is_likely_franchise(company_name: str) -> bool:
     return any(keyword in norm for keyword in KNOWN_FRANCHISE_KEYWORDS)
 
 
-def evaluate_candidate_score(candidate: ProspectingCandidateOut) -> ProspectingCandidateOut:
+def evaluate_candidate_score(
+    candidate: ProspectingCandidateOut,
+    *,
+    prioritize_owner_direct: bool = False,
+) -> ProspectingCandidateOut:
     """Calculate closing probability score (0-100), temperature, and qualification reasons."""
     score = 0
     reasons: list[str] = []
@@ -168,6 +213,43 @@ def evaluate_candidate_score(candidate: ProspectingCandidateOut) -> ProspectingC
         score -= 18
         reasons.append('Possível franquia/rede')
 
+    # Direct-to-owner vs receptionist/URA gatekeeper estimation
+    norm_name = _normalize_text(candidate.company_name)
+    norm_niche = _normalize_text(candidate.niche)
+    is_solo_owner = is_personal_professional_name(candidate.company_name, candidate.city)
+    is_big_structure = (
+        is_likely_franchise(candidate.company_name)
+        or any(k in norm_name for k in HIGH_GATEKEEPER_STRUCTURE_KEYWORDS)
+        or reviews >= 200
+        or (not is_mobile and reviews >= 80)
+    )
+    niche_is_owner_friendly = any(h in norm_niche for h in OWNER_DIRECT_NICHE_HINTS)
+
+    gatekeeper_risk: GatekeeperRisk
+    likely_owner_direct: bool
+    if is_big_structure:
+        gatekeeper_risk = 'alto'
+        likely_owner_direct = False
+        if prioritize_owner_direct:
+            score -= 12
+        reasons.append('Alta chance de recepção/URA')
+    elif is_mobile and (
+        is_solo_owner
+        or (reviews <= 90 and niche_is_owner_friendly)
+        or (1 <= reviews <= 65)
+    ):
+        gatekeeper_risk = 'baixo'
+        likely_owner_direct = True
+        if prioritize_owner_direct:
+            score += 12
+        reasons.insert(0, 'Dono direto (baixo filtro)')
+    else:
+        gatekeeper_risk = 'medio'
+        likely_owner_direct = False
+
+    candidate.likely_owner_direct = likely_owner_direct
+    candidate.gatekeeper_risk = gatekeeper_risk
+
     has_digital_opportunity = candidate.diagnostic != 'possui_site' or weak_site
     if candidate.business_status == 'closed':
         score = min(score, 15)
@@ -204,15 +286,32 @@ def evaluate_candidate_score(candidate: ProspectingCandidateOut) -> ProspectingC
 
 def score_and_rank_candidates(
     candidates: list[ProspectingCandidateOut],
+    *,
+    prioritize_owner_direct: bool = False,
 ) -> list[ProspectingCandidateOut]:
     """Score all candidates and sort from hottest (highest closing chance) to coldest."""
-    scored = [evaluate_candidate_score(c) for c in candidates]
-    scored.sort(
-        key=lambda c: (
-            -c.lead_score,
-            c.already_queued,
-            -(c.reviews_count or 0),
-            -(c.rating or 0.0),
+    scored = [
+        evaluate_candidate_score(c, prioritize_owner_direct=prioritize_owner_direct)
+        for c in candidates
+    ]
+    risk_order = {'baixo': 0, 'medio': 1, 'alto': 2}
+    if prioritize_owner_direct:
+        scored.sort(
+            key=lambda c: (
+                c.already_queued,
+                risk_order.get(c.gatekeeper_risk, 1),
+                -c.lead_score,
+                -(c.reviews_count or 0),
+                -(c.rating or 0.0),
+            )
         )
-    )
+    else:
+        scored.sort(
+            key=lambda c: (
+                -c.lead_score,
+                c.already_queued,
+                -(c.reviews_count or 0),
+                -(c.rating or 0.0),
+            )
+        )
     return scored
