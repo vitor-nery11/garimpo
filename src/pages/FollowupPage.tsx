@@ -13,6 +13,7 @@ import {
   Play,
   RotateCcw,
   Save,
+  Search,
   Send,
   Settings2,
   Sparkles,
@@ -108,6 +109,7 @@ export function FollowupPage() {
 
   const [statusFilter, setStatusFilter] = useState<'all' | 'scheduled' | FollowupStatus>('ready');
   const [silenceFilter, setSilenceFilter] = useState<'all' | SilenceReason>('all');
+  const [searchQuery, setSearchQuery] = useState('');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [configOpen, setConfigOpen] = useState(false);
   const [savingSettings, setSavingSettings] = useState(false);
@@ -142,16 +144,31 @@ export function FollowupPage() {
   const candidates = overview?.candidates ?? [];
 
   const filteredCandidates = useMemo(() => {
-    return candidates.filter((c) => {
-      if (statusFilter === 'scheduled') {
-        if (!c.isScheduled) return false;
-      } else if (statusFilter !== 'all' && c.status !== statusFilter) {
-        return false;
-      }
-      if (silenceFilter !== 'all' && c.silenceReason !== silenceFilter) return false;
-      return true;
-    });
-  }, [candidates, statusFilter, silenceFilter]);
+    const q = searchQuery.trim().toLowerCase();
+    const reasonPriority: Record<SilenceReason, number> = {
+      sumiu_conversa: 0,
+      sem_resposta: 1,
+      so_bot: 2,
+    };
+    return candidates
+      .filter((c) => {
+        if (statusFilter === 'scheduled') {
+          if (!c.isScheduled) return false;
+        } else if (statusFilter !== 'all' && c.status !== statusFilter) {
+          return false;
+        }
+        if (silenceFilter !== 'all' && c.silenceReason !== silenceFilter) return false;
+        if (q) {
+          const hay = `${c.companyName} ${c.niche} ${c.city} ${c.phone}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      })
+      .sort(
+        (a, b) =>
+          (reasonPriority[a.silenceReason] ?? 9) - (reasonPriority[b.silenceReason] ?? 9)
+      );
+  }, [candidates, statusFilter, silenceFilter, searchQuery]);
 
   const selectableInView = useMemo(
     () => filteredCandidates.filter((c) => c.status === 'ready' || c.status === 'waiting'),
@@ -649,16 +666,16 @@ export function FollowupPage() {
           accent="text-[#9B9A97]"
           hint="Limite de toques atingido"
         />
-        <div className="rounded-lg border border-[#2C2C2C] bg-[#202020] p-3.5 flex flex-col justify-between">
-          <div className="flex items-center justify-between text-xs text-[#9B9A97]">
+        <div className="rounded-lg border border-[#2C2C2C] bg-[#202020] p-2.5 flex flex-col justify-between">
+          <div className="flex items-center justify-between text-[11.5px] text-[#9B9A97]">
             <span>Recuperação</span>
             <TrendingUp className="w-3.5 h-3.5 text-[#7CC49A]" />
           </div>
-          <p className="text-2xl font-semibold font-mono mt-1 text-[#7CC49A]">
+          <p className="text-xl font-semibold font-mono mt-0.5 text-[#7CC49A]">
             {overview?.recoveryRate ?? 0}%
           </p>
-          <p className="text-[11px] text-[#6F6E69] mt-0.5">
-            {overview?.recoveredCount ?? 0} lead(s) responderam após follow-up
+          <p className="text-[10.5px] text-[#6F6E69] mt-0.5">
+            {overview?.recoveredCount ?? 0} lead(s) responderam
           </p>
         </div>
       </div>
@@ -678,10 +695,10 @@ export function FollowupPage() {
                 return matchesStatus && (key === 'all' || c.silenceReason === key);
               }).length;
               const labels: Record<typeof key, string> = {
-                all: `Todos os motivos (${countForReason})`,
-                sumiu_conversa: `Sumiu na conversa (${countForReason})`,
+                all: `Todos (${countForReason})`,
+                sumiu_conversa: `Sumiu (${countForReason})`,
                 sem_resposta: `Sem resposta (${countForReason})`,
-                so_bot: `Só robô respondeu (${countForReason})`,
+                so_bot: `Só robô (${countForReason})`,
               };
               return (
                 <button
@@ -712,6 +729,16 @@ export function FollowupPage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-[#6F6E69] absolute left-2.5 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Buscar empresa, nicho..."
+                className="pl-8 pr-2.5 py-1 rounded-md bg-[#191919] border border-[#2F2F2F] text-xs text-[#EFEFEF] placeholder:text-[#6F6E69] focus:outline-none focus:border-[#525252] w-48"
+              />
+            </div>
             {(overview?.readyCount ?? 0) > 0 && (
               <button
                 type="button"
@@ -1007,6 +1034,36 @@ export function FollowupPage() {
           </div>
         )}
       </div>
+      {selectedIds.length > 0 && (
+        <div className="sticky bottom-4 z-20 mx-auto max-w-xl rounded-lg bg-[#252525]/95 backdrop-blur border border-[#3E3E3E] shadow-2xl shadow-black/60 px-4 py-2.5 flex items-center justify-between gap-3">
+          <div className="text-xs text-[#EFEFEF] font-medium">
+            <span className="font-mono text-[#7CC49A]">{selectedIds.length}</span>{' '}
+            {selectedIds.length === 1 ? 'lead selecionado' : 'leads selecionados'}
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setSelectedIds([])}
+              className="px-2.5 py-1.5 rounded-md text-xs text-[#9B9A97] hover:text-[#EFEFEF] hover:bg-white/[0.06] transition-colors cursor-pointer"
+            >
+              Limpar
+            </button>
+            <button
+              type="button"
+              disabled={enqueuingBatch}
+              onClick={() => void handleBatchEnqueue()}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md bg-[#EBEBEB] hover:bg-white disabled:opacity-50 text-[#191919] font-medium text-xs transition-colors cursor-pointer"
+            >
+              {enqueuingBatch ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <RotateCcw className="w-3.5 h-3.5" />
+              )}
+              Enfileirar lembretes
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -1030,15 +1087,15 @@ function StatusCard({
     <button
       type="button"
       onClick={onClick}
-      className={`text-left rounded-lg border p-3.5 transition-colors cursor-pointer ${
+      className={`text-left rounded-lg border p-2.5 transition-colors cursor-pointer ${
         active
           ? 'bg-[#262626] border-[#4A4A4A]'
           : 'bg-[#202020] border-[#2C2C2C] hover:border-[#3A3A3A]'
       }`}
     >
-      <p className="text-xs text-[#9B9A97]">{label}</p>
-      <p className={`text-2xl font-semibold font-mono mt-1 ${accent}`}>{value}</p>
-      <p className="text-[11px] text-[#6F6E69] mt-0.5">{hint}</p>
+      <p className="text-[11.5px] text-[#9B9A97]">{label}</p>
+      <p className={`text-xl font-semibold font-mono mt-0.5 ${accent}`}>{value}</p>
+      <p className="text-[10.5px] text-[#6F6E69] mt-0.5">{hint}</p>
     </button>
   );
 }
