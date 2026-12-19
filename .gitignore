@@ -32,3 +32,6 @@ venv/
 backend/.env
 .env
 
+# Backups locais (dados sensíveis)
+backups/
+

@@ -977,6 +977,12 @@ export const garimpoApi = {
     city: string;
     diagnostic: SiteDiagnostic;
     variation_index?: number;
+    target_service?:
+      | 'geral'
+      | 'site'
+      | 'agendamento_whatsapp'
+      | 'triagem_ia'
+      | 'automacao_sistema';
     templates?: Array<{ id: string; label: string; content: string }>;
   }) =>
     request<{ opening_message: string }>('/settings/brain/test-opening', {
@@ -994,6 +1000,12 @@ export const garimpoApi = {
     problem_solved: string;
     common_objections: string;
     handoff_triggers: string;
+    target_service?:
+      | 'geral'
+      | 'site'
+      | 'agendamento_whatsapp'
+      | 'triagem_ia'
+      | 'automacao_sistema';
     messages: Array<{ sender: 'lead' | 'ai'; text: string }>;
     ai_provider?: 'openai' | 'gemini' | 'groq';
   }) =>
@@ -1227,5 +1239,27 @@ export const garimpoApi = {
       20000
     );
     return mapApiKnowledgeDocument(res);
+  },
+
+  downloadSystemBackup: async (): Promise<{ filename: string; blob: Blob }> => {
+    const token = getAuthToken();
+    const response = await fetch(`${API_BASE_URL}/settings/backup`, {
+      headers: {
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+    });
+    if (!response.ok) {
+      throw new ApiError(
+        response.status,
+        `Falha ao gerar backup (HTTP ${response.status}).`
+      );
+    }
+    const disposition = response.headers.get('Content-Disposition') || '';
+    const match = disposition.match(/filename="?([^"]+)"?/i);
+    const filename =
+      match?.[1] ||
+      `garimpo_backup_${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.zip`;
+    const blob = await response.blob();
+    return { filename, blob };
   },
 };

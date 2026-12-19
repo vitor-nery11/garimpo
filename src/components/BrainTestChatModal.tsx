@@ -52,6 +52,13 @@ export function BrainTestChatModal({
   const [niche, setNiche] = useState('Clínica Odontológica');
   const [city, setCity] = useState('São Paulo');
   const [diagnostic, setDiagnostic] = useState<SiteDiagnostic>('so_instagram');
+  const [targetService, setTargetService] = useState<
+    | 'geral'
+    | 'site'
+    | 'agendamento_whatsapp'
+    | 'triagem_ia'
+    | 'automacao_sistema'
+  >('geral');
 
   const [messages, setMessages] = useState<SimMessage[]>([]);
   const [draft, setDraft] = useState('');
@@ -121,7 +128,8 @@ export function BrainTestChatModal({
     nextCompany = companyName,
     nextCity = city,
     nextNiche = niche,
-    nextDiag = diagnostic
+    nextDiag = diagnostic,
+    nextService = targetService
   ) => {
     clearBurstTimers();
     const fallbackOpening = renderOpeningMessage(brain, nextCompany, nextCity, nextNiche);
@@ -146,6 +154,7 @@ export function BrainTestChatModal({
           niche: nextNiche.trim() || 'Serviços Locais',
           city: nextCity.trim() || 'São Paulo',
           diagnostic: nextDiag,
+          target_service: nextService,
           templates: brain.templates,
         })
         .then((res) => {
@@ -221,6 +230,7 @@ export function BrainTestChatModal({
           problem_solved: brain.problemSolved,
           common_objections: brain.commonObjections,
           handoff_triggers: brain.handoffTriggers,
+          target_service: targetService,
           messages: apiHistory,
           ...(testProvider !== 'default' ? { ai_provider: testProvider } : {}),
         });
@@ -567,7 +577,7 @@ export function BrainTestChatModal({
         </div>
 
         {/* Profile Bar */}
-        <div className="px-5 py-2.5 border-b border-[#2B2B2B] bg-[#1C1C1C] grid grid-cols-1 sm:grid-cols-4 gap-2">
+        <div className="px-5 py-2.5 border-b border-[#2B2B2B] bg-[#1C1C1C] grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2">
           <input
             type="text"
             value={companyName}
@@ -593,10 +603,32 @@ export function BrainTestChatModal({
             value={diagnostic}
             onChange={(e) => setDiagnostic(e.target.value as SiteDiagnostic)}
             className="px-2.5 py-1.5 rounded-md bg-[#191919] border border-[#2F2F2F] text-xs text-[#EFEFEF] focus:outline-none focus:border-[#525252]"
+            aria-label="Diagnóstico do site"
           >
             <option value="sem_site">Sem site</option>
             <option value="so_instagram">Só Instagram / Bio</option>
             <option value="possui_site">Possui site</option>
+          </select>
+          <select
+            value={targetService}
+            onChange={(e) => {
+              const nextService = e.target.value as
+                | 'geral'
+                | 'site'
+                | 'agendamento_whatsapp'
+                | 'triagem_ia'
+                | 'automacao_sistema';
+              setTargetService(nextService);
+              resetConversation(companyName, city, niche, diagnostic, nextService);
+            }}
+            className="px-2.5 py-1.5 rounded-md bg-[#191919] border border-[#2F2F2F] text-xs text-[#EFEFEF] focus:outline-none focus:border-[#525252]"
+            aria-label="Serviço-alvo do teste"
+          >
+            <option value="geral">Serviço: Auto</option>
+            <option value="site">Site / Página Google</option>
+            <option value="agendamento_whatsapp">Agendamento + Lembrete</option>
+            <option value="triagem_ia">Atendente / Triagem IA</option>
+            <option value="automacao_sistema">Automação / Sistema</option>
           </select>
         </div>
 

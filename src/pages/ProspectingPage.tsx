@@ -135,6 +135,7 @@ export function ProspectingPage() {
   const [verifyWhatsapp, setVerifyWhatsapp] = useState<boolean>(false);
   const [prioritizeOwnerDirect, setPrioritizeOwnerDirect] = useState<boolean>(true);
   const [showAdvancedOptions, setShowAdvancedOptions] = useState<boolean>(false);
+  const [showMoreFilters, setShowMoreFilters] = useState<boolean>(false);
 
   const todayCount = useMemo(() => {
     const todayKey = getTodayLocalDateKey();
@@ -552,9 +553,10 @@ export function ProspectingPage() {
                 type="button"
                 onClick={() => setShowAdvancedOptions((v) => !v)}
                 className="inline-flex items-center gap-1.5 text-[11.5px] text-[#9B9A97] hover:text-[#EFEFEF] px-2.5 py-1 rounded bg-[#191919] border border-[#2E2E2E] transition-colors self-start lg:self-auto cursor-pointer"
+                title={activeOptionsSummary.join(' · ')}
               >
                 <SlidersHorizontal className="w-3 h-3" />
-                <span>Opções: {activeOptionsSummary.join(' · ')}</span>
+                <span>Ajustes avançados</span>
                 {showAdvancedOptions ? (
                   <ChevronUp className="w-3 h-3" />
                 ) : (
@@ -807,6 +809,28 @@ export function ProspectingPage() {
 
                   <button
                     type="button"
+                    onClick={() => setShowMoreFilters((v) => !v)}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border text-xs transition-colors cursor-pointer ${
+                      showMoreFilters ||
+                      diagnosticFilter !== 'all' ||
+                      hideQueued ||
+                      onlyWhatsapp ||
+                      sortBy !== 'score'
+                        ? 'bg-white/[0.08] text-[#EFEFEF] border-[#444444]'
+                        : 'bg-[#191919] hover:bg-[#2A2A2A] border-[#2F2F2F] text-[#9B9A97]'
+                    }`}
+                  >
+                    <SlidersHorizontal className="w-3.5 h-3.5" />
+                    Filtros
+                    {showMoreFilters ? (
+                      <ChevronUp className="w-3 h-3" />
+                    ) : (
+                      <ChevronDown className="w-3 h-3" />
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
                     onClick={handleBatchSend}
                     disabled={selectedIds.length === 0}
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-[#EBEBEB] hover:bg-white disabled:bg-[#262626] disabled:text-[#6F6E69] text-[#191919] font-medium text-xs transition-colors cursor-pointer"
@@ -817,7 +841,8 @@ export function ProspectingPage() {
                 </div>
               </div>
 
-              {/* Integrated Sub-filters + Sort */}
+              {/* Collapsible Sub-filters + Sort */}
+              {showMoreFilters && (
               <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2 pt-2 border-t border-[#2A2A2A] text-xs">
                 <div className="flex flex-wrap items-center gap-1">
                   <FilterTab
@@ -903,6 +928,7 @@ export function ProspectingPage() {
                   </div>
                 </div>
               </div>
+              )}
             </div>
 
             {/* Results Table */}
@@ -1164,6 +1190,32 @@ export function ProspectingPage() {
         onClose={() => setBlacklistModalOpen(false)}
         onRestore={restoreBlacklisted}
       />
+
+      {viewMode === 'search' && selectedIds.length > 0 && (
+        <div className="sticky bottom-4 z-20 mx-auto max-w-xl rounded-lg bg-[#252525]/95 backdrop-blur border border-[#3E3E3E] shadow-2xl shadow-black/60 px-4 py-2.5 flex items-center justify-between gap-3">
+          <div className="text-xs text-[#EFEFEF] font-medium">
+            <span className="font-mono text-[#7CC49A]">{selectedIds.length}</span>{' '}
+            {selectedIds.length === 1 ? 'lead selecionado' : 'leads selecionados'}
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setSelectedIds([])}
+              className="px-2.5 py-1.5 rounded-md text-xs text-[#9B9A97] hover:text-[#EFEFEF] hover:bg-white/[0.06] transition-colors cursor-pointer"
+            >
+              Limpar
+            </button>
+            <button
+              type="button"
+              onClick={handleBatchSend}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md bg-[#EBEBEB] hover:bg-white text-[#191919] font-medium text-xs transition-colors cursor-pointer"
+            >
+              <Send className="w-3.5 h-3.5" />
+              Enviar para fila
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -57,6 +57,13 @@ class BrainTestChatRequest(BaseModel):
     problem_solved: str = Field(..., min_length=5)
     common_objections: str = ''
     handoff_triggers: str = ''
+    target_service: Literal[
+        'geral',
+        'site',
+        'agendamento_whatsapp',
+        'triagem_ia',
+        'automacao_sistema',
+    ] = 'geral'
     messages: list[BrainTestMessage] = Field(..., min_length=1)
     ai_provider: Literal['openai', 'gemini', 'groq'] | None = None
 
@@ -99,6 +106,13 @@ class BrainTestOpeningRequest(BaseModel):
     city: str = Field(default='São Paulo', min_length=1, max_length=120)
     diagnostic: Literal['sem_site', 'so_instagram', 'possui_site'] = 'so_instagram'
     variation_index: int = Field(default=0, ge=0, le=20)
+    target_service: Literal[
+        'geral',
+        'site',
+        'agendamento_whatsapp',
+        'triagem_ia',
+        'automacao_sistema',
+    ] = 'geral'
     templates: list[dict[str, str]] = Field(default_factory=list)
 
 

@@ -2,8 +2,10 @@ import { useEffect, useState } from 'react';
 import {
   BellRing,
   CheckCircle2,
+  Download,
   Eye,
   EyeOff,
+  HardDrive,
   KeyRound,
   LogOut,
   QrCode,
@@ -12,6 +14,7 @@ import {
   Smartphone,
 } from 'lucide-react';
 import { useGarimpo } from '../context/GarimpoContext';
+import { garimpoApi } from '../services/api';
 import type { ConnectionConfig } from '../types/garimpo';
 
 function QrCodeMock({ seed }: { seed: number }) {
@@ -78,6 +81,8 @@ export function ConnectionsPage() {
   const [form, setForm] = useState<ConnectionConfig>(connectionConfig);
   const [isDirty, setIsDirty] = useState(false);
   const [isTestingAlert, setIsTestingAlert] = useState(false);
+  const [isBackingUp, setIsBackingUp] = useState(false);
+  const [backupMessage, setBackupMessage] = useState<string | null>(null);
   const [showSearchKey, setShowSearchKey] = useState(false);
   const [showAiKey, setShowAiKey] = useState(false);
   const [qrSeed, setQrSeed] = useState(1);
@@ -115,6 +120,52 @@ export function ConnectionsPage() {
       await sendTestAlert(form.alertPhone);
     } finally {
       setIsTestingAlert(false);
+    }
+  };
+
+  const handleDownloadBackup = async () => {
+    setIsBackingUp(true);
+    setBackupMessage(null);
+    try {
+      if (backendMode === 'api') {
+        const { filename, blob } = await garimpoApi.downloadSystemBackup();
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = filename;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        URL.revokeObjectURL(url);
+        setBackupMessage(`Backup baixado: ${filename}`);
+      } else {
+        const demoPayload = JSON.stringify(
+          {
+            exported_at: new Date().toISOString(),
+            mode: 'demo',
+            storage: { ...localStorage },
+          },
+          null,
+          2
+        );
+        const blob = new Blob([demoPayload], { type: 'application/json' });
+        const filename = `garimpo_demo_backup_${new Date().toISOString().slice(0, 10)}.json`;
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = filename;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        URL.revokeObjectURL(url);
+        setBackupMessage(`Backup demo baixado: ${filename}`);
+      }
+    } catch (err) {
+      setBackupMessage(
+        err instanceof Error ? err.message : 'Erro ao gerar backup.'
+      );
+    } finally {
+      setIsBackingUp(false);
     }
   };
 
@@ -444,6 +495,35 @@ export function ConnectionsPage() {
           </div>
         </form>
       </div>
+
+      <section className="rounded-lg bg-[#202020] border border-[#2C2C2C] p-5 space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2">
+              <HardDrive className="w-4 h-4 text-[#9B9A97] shrink-0" />
+              <h2 className="text-sm font-semibold text-[#EFEFEF]">
+                Backup do Sistema
+              </h2>
+            </div>
+            <p className="text-xs text-[#8A8985]">
+              Backup automático agendado todos os dias às 23:00 para o Google
+              Drive. Você também pode baixar uma cópia manual agora.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={handleDownloadBackup}
+            disabled={isBackingUp}
+            className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-md bg-[#2A2A2A] hover:bg-[#333333] border border-[#3A3A3A] text-[#EFEFEF] font-medium text-xs transition-colors cursor-pointer disabled:opacity-50 shrink-0"
+          >
+            <Download className="w-3.5 h-3.5" />
+            {isBackingUp ? 'Gerando backup...' : 'Fazer Backup Agora'}
+          </button>
+        </div>
+        {backupMessage && (
+          <p className="text-xs text-[#9B9A97]">{backupMessage}</p>
+        )}
+      </section>
     </div>
   );
 }

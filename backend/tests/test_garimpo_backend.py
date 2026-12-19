@@ -3187,7 +3187,7 @@ async def test_rebeca_audio_handoff_phone_source_optout_blacklist_and_new_rag_ca
             handoff_triggers='pode preparar',
         ),
     )
-    assert '30 minutinhos pra eu te mostrar como funciona. Posso preparar?' in prompt_preview
+    assert '10 minutinhos pra eu te mostrar como funciona. Posso preparar?' in prompt_preview
     assert '10 min amanhã' not in prompt_preview
 
     # 5c. Every niche (including generic niches) & diagnostic MUST introduce Rebeca first
@@ -3211,7 +3211,7 @@ async def test_rebeca_audio_handoff_phone_source_optout_blacklist_and_new_rag_ca
                     [],
                     rot,
                 )
-                assert 'aqui é a rebeca, assistente virtual da virtus solutions' in m_open.lower(), (
+                assert 'aqui é a rebeca, da virtus solutions' in m_open.lower(), (
                     f'Missing Rebeca intro in {diag}/{niche_name}/{rot}: {m_open}'
                 )
                 assert m_open.lower().find('rebeca') < 90

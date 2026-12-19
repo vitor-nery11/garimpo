@@ -3,7 +3,10 @@ import {
   AlertTriangle,
   Ban,
   Calendar,
+  ChevronDown,
+  ChevronUp,
   Clock,
+  Download,
   ExternalLink,
   MapPin,
   MessageCircle,
@@ -145,6 +148,24 @@ export function DailyProspectingHistoryPanel({
   const [statusFilter, setStatusFilter] = useState<DayStatusFilter>('all');
   const [territoryFilter, setTerritoryFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
+  const [showRuns, setShowRuns] = useState<boolean>(false);
+
+  const isLast7Days = selectedDay === '__last7__';
+  const last7Keys = useMemo(() => {
+    const keys = new Set<string>();
+    for (let i = 0; i < 7; i += 1) {
+      const dt = new Date();
+      dt.setDate(dt.getDate() - i);
+      keys.add(getTodayLocalDateKey(dt));
+    }
+    return keys;
+  }, []);
+
+  const matchesSelectedPeriod = (iso?: string | null) => {
+    const key = toLocalDateKey(iso);
+    if (!key) return false;
+    return isLast7Days ? last7Keys.has(key) : key === selectedDay;
+  };
 
   // Collect all active dates and counts across leads, runs, and dismissed
   const dayCounts = useMemo(() => {
@@ -178,25 +199,25 @@ export function DailyProspectingHistoryPanel({
   const dayLeads = useMemo(
     () =>
       leads
-        .filter((l) => toLocalDateKey(l.createdAt) === selectedDay)
+        .filter((l) => matchesSelectedPeriod(l.createdAt))
         .sort((a, b) => (b.createdAt ?? '').localeCompare(a.createdAt ?? '')),
-    [leads, selectedDay]
+    [leads, selectedDay, isLast7Days, last7Keys]
   );
 
   const dayRuns = useMemo(
     () =>
       runs
-        .filter((r) => toLocalDateKey(r.createdAt) === selectedDay)
+        .filter((r) => matchesSelectedPeriod(r.createdAt))
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
-    [runs, selectedDay]
+    [runs, selectedDay, isLast7Days, last7Keys]
   );
 
   const dayDismissed = useMemo(
     () =>
       blacklist
-        .filter((b) => toLocalDateKey(b.createdAt) === selectedDay)
+        .filter((b) => matchesSelectedPeriod(b.createdAt))
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
-    [blacklist, selectedDay]
+    [blacklist, selectedDay, isLast7Days, last7Keys]
   );
 
   const dayTerritories = useMemo(() => {
@@ -218,10 +239,12 @@ export function DailyProspectingHistoryPanel({
     const naFila = dayLeads.filter((l) => l.stage === 'na_fila').length;
     const abordado = dayLeads.filter((l) => l.stage === 'abordado').length;
     const semInteresse = dayLeads.filter((l) => l.stage === 'sem_interesse').length;
+    const replyRate = dispatched > 0 ? Math.round((activeChat / dispatched) * 100) : 0;
     return {
       totalLeads: dayLeads.length,
       dispatched,
       activeChat,
+      replyRate,
       naFila,
       abordado,
       semInteresse,
@@ -273,6 +296,48 @@ export function DailyProspectingHistoryPanel({
     setStatusFilter('all');
   };
 
+  const handleExportCsv = () => {
+    const escapeCsv = (val: string | number | null | undefined) => {
+      const s = String(val ?? '');
+      return `"${s.replace(/"/g, '""')}"`;
+    };
+    const headers = [
+      'Empresa',
+      'Nicho',
+      'Cidade',
+      'Bairro',
+      'Telefone',
+      'Estagio',
+      'Diagnostico',
+      'CriadoEm',
+    ];
+    const rows = filteredLeads.map((l) =>
+      [
+        l.companyName,
+        l.niche,
+        l.city,
+        l.neighborhood,
+        l.phone,
+        STAGE_META[l.stage]?.label || l.stage,
+        l.diagnostic,
+        l.createdAt || '',
+      ]
+        .map(escapeCsv)
+        .join(',')
+    );
+    const csvContent = '\uFEFF' + [headers.join(','), ...rows].join('\r\n');
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    const label = isLast7Days ? 'ultimos_7_dias' : selectedDay;
+    link.download = `garimpo_historico_${label}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  };
+
   return (
     <div className="space-y-5">
       {/* Day Selector Bar */}
@@ -280,8 +345,19 @@ export function DailyProspectingHistoryPanel({
         <div className="flex flex-wrap items-center gap-1.5">
           <span className="inline-flex items-center gap-1.5 text-xs text-[#8A8985] mr-1">
             <Calendar className="w-3.5 h-3.5" />
-            Dia:
+            Período:
           </span>
+          <button
+            type="button"
+            onClick={() => handleChangeDay('__last7__')}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
+              isLast7Days
+                ? 'bg-[#EBEBEB] text-[#191919]'
+                : 'bg-[#191919] text-[#B4B4B2] border border-[#2E2E2E] hover:text-[#EFEFEF] hover:border-[#3F3F3F]'
+            }`}
+          >
+            <span>7 dias</span>
+          </button>
           {quickDayKeys.map((key) => {
             const active = key === selectedDay;
             const count = dayCounts.get(key) ?? 0;
@@ -316,7 +392,7 @@ export function DailyProspectingHistoryPanel({
           <input
             id="daily-history-date"
             type="date"
-            value={selectedDay}
+            value={isLast7Days ? todayKey : selectedDay}
             max={todayKey}
             onChange={(e) => {
               if (e.target.value) handleChangeDay(e.target.value);
@@ -326,92 +402,149 @@ export function DailyProspectingHistoryPanel({
         </div>
       </div>
 
-      {/* Selected Day Heading + 4 KPIs */}
-      <div className="space-y-3">
-        <div className="flex items-center justify-between gap-2">
+      {/* Selected Period Heading + Clickable Compact KPIs */}
+      <div className="space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-sm font-semibold text-[#EFEFEF]">
-            {formatFullDayHeading(selectedDay, todayKey, yesterdayKey)}
+            {isLast7Days
+              ? 'Últimos 7 dias'
+              : formatFullDayHeading(selectedDay, todayKey, yesterdayKey)}
           </h3>
-          <span className="text-xs text-[#8A8985] font-mono">
-            {stats.totalLeads + stats.dismissedCount} registro(s) no dia
-          </span>
+          <div className="flex items-center gap-2.5">
+            <span className="text-xs text-[#8A8985] font-mono">
+              {stats.totalLeads + stats.dismissedCount} registro(s)
+            </span>
+            <button
+              type="button"
+              onClick={handleExportCsv}
+              disabled={filteredLeads.length === 0}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#202020] hover:bg-[#2A2A2A] disabled:opacity-40 border border-[#323232] text-xs text-[#EFEFEF] transition-colors cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" />
+              Exportar CSV
+            </button>
+          </div>
         </div>
 
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-          <div className="rounded-lg bg-[#202020] border border-[#2C2C2C] p-3.5">
-            <p className="text-xs text-[#8A8985]">Locais prospectados no dia</p>
-            <p className="text-2xl font-semibold text-[#EFEFEF] mt-1 font-mono">
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+          <button
+            type="button"
+            onClick={() => setStatusFilter('all')}
+            className={`text-left rounded-lg border p-3 transition-colors cursor-pointer ${
+              statusFilter === 'all'
+                ? 'bg-[#262626] border-[#4A4A4A]'
+                : 'bg-[#202020] border-[#2C2C2C] hover:border-[#3F3F3F]'
+            }`}
+          >
+            <p className="text-[11.5px] text-[#8A8985]">Prospectados</p>
+            <p className="text-xl font-semibold text-[#EFEFEF] mt-0.5 font-mono">
               {stats.totalLeads}
             </p>
-          </div>
-          <div className="rounded-lg bg-[#202020] border border-[#2C2C2C] p-3.5">
-            <p className="text-xs text-[#8A8985]">Já abordados / em conversa</p>
-            <p className="text-2xl font-semibold text-[#7BB5E8] mt-1 font-mono">
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setStatusFilter('abordado')}
+            className={`text-left rounded-lg border p-3 transition-colors cursor-pointer ${
+              statusFilter === 'abordado'
+                ? 'bg-[#1D2835] border-[#4B79A1]'
+                : 'bg-[#202020] border-[#2C2C2C] hover:border-[#3F3F3F]'
+            }`}
+          >
+            <p className="text-[11.5px] text-[#8A8985]">Enviados</p>
+            <p className="text-xl font-semibold text-[#7BB5E8] mt-0.5 font-mono">
               {stats.dispatched}
-              {stats.activeChat > 0 && (
-                <span className="text-xs text-[#7CC49A] ml-1.5 font-normal">
-                  ({stats.activeChat} responderam)
-                </span>
-              )}
             </p>
-          </div>
-          <div className="rounded-lg bg-[#202020] border border-[#2C2C2C] p-3.5">
-            <p className="text-xs text-[#8A8985]">Buscas executadas no dia</p>
-            <p className="text-2xl font-semibold text-[#EFEFEF] mt-1 font-mono">
-              {stats.runsCount}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setStatusFilter('active_chat')}
+            className={`text-left rounded-lg border p-3 transition-colors cursor-pointer ${
+              statusFilter === 'active_chat'
+                ? 'bg-[#1D2D25] border-[#4D8B68]'
+                : 'bg-[#202020] border-[#2C2C2C] hover:border-[#3F3F3F]'
+            }`}
+          >
+            <p className="text-[11.5px] text-[#8A8985]">Responderam</p>
+            <p className="text-xl font-semibold text-[#7CC49A] mt-0.5 font-mono">
+              {stats.activeChat}
+              <span className="text-xs text-[#9B9A97] ml-1.5 font-normal">
+                ({stats.replyRate}%)
+              </span>
             </p>
-          </div>
-          <div className="rounded-lg bg-[#202020] border border-[#2C2C2C] p-3.5">
-            <p className="text-xs text-[#8A8985]">Descartados no dia</p>
-            <p className="text-2xl font-semibold text-[#9B9A97] mt-1 font-mono">
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setStatusFilter('dismissed')}
+            className={`text-left rounded-lg border p-3 transition-colors cursor-pointer ${
+              statusFilter === 'dismissed'
+                ? 'bg-[#2E2424] border-[#5C3D3D]'
+                : 'bg-[#202020] border-[#2C2C2C] hover:border-[#3F3F3F]'
+            }`}
+          >
+            <p className="text-[11.5px] text-[#8A8985]">Descartados</p>
+            <p className="text-xl font-semibold text-[#9B9A97] mt-0.5 font-mono">
               {stats.dismissedCount}
             </p>
-          </div>
+          </button>
         </div>
       </div>
 
-      {/* Searches Executed on Selected Day */}
+      {/* Collapsible Searches Executed on Selected Period */}
       {dayRuns.length > 0 && (
-        <div className="rounded-lg bg-[#202020] border border-[#2C2C2C] p-3.5 space-y-2.5">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-medium text-[#DFDFDD]">
-              Buscas feitas neste dia ({dayRuns.length})
+        <div className="rounded-lg bg-[#202020] border border-[#2C2C2C] overflow-hidden">
+          <button
+            type="button"
+            onClick={() => setShowRuns((v) => !v)}
+            className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs text-[#DFDFDD] hover:bg-white/[0.03] transition-colors cursor-pointer"
+          >
+            <span className="font-medium">
+              Buscas feitas neste período ({dayRuns.length})
             </span>
-          </div>
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2">
-            {dayRuns.map((run) => (
-              <div
-                key={run.id}
-                className="rounded-md bg-[#191919] border border-[#2C2C2C] px-3 py-2.5 flex items-center justify-between gap-2"
-              >
-                <div className="min-w-0">
-                  <div className="flex items-center gap-1.5 text-xs font-medium text-[#EFEFEF] truncate">
-                    <MapPin className="w-3 h-3 text-[#7CC49A] shrink-0" />
-                    <span className="truncate">
-                      {run.niche} · {run.city}
-                    </span>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2 mt-1 text-[11px] text-[#8A8985] font-mono">
-                    <span className="inline-flex items-center gap-1">
-                      <Clock className="w-3 h-3" />
-                      {formatHourMinute(run.createdAt)}
-                    </span>
-                    <span className="text-[#DFDFDD]">{run.newFound} novos</span>
-                    {run.skippedContacted > 0 && (
-                      <span>{run.skippedContacted} já conhecidos</span>
-                    )}
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => onSearchAgain(run.city, run.niche, run.requestedLimit)}
-                  className="px-2 py-1 rounded bg-white/[0.07] hover:bg-white/[0.14] text-[11px] font-medium text-[#EFEFEF] shrink-0 transition-colors cursor-pointer"
+            {showRuns ? (
+              <ChevronUp className="w-3.5 h-3.5 text-[#8A8985]" />
+            ) : (
+              <ChevronDown className="w-3.5 h-3.5 text-[#8A8985]" />
+            )}
+          </button>
+          {showRuns && (
+            <div className="px-3.5 pb-3.5 pt-1 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2 border-t border-[#2A2A2A]">
+              {dayRuns.map((run) => (
+                <div
+                  key={run.id}
+                  className="rounded-md bg-[#191919] border border-[#2C2C2C] px-3 py-2.5 flex items-center justify-between gap-2"
                 >
-                  Buscar mais
-                </button>
-              </div>
-            ))}
-          </div>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 text-xs font-medium text-[#EFEFEF] truncate">
+                      <MapPin className="w-3 h-3 text-[#7CC49A] shrink-0" />
+                      <span className="truncate">
+                        {run.niche} · {run.city}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 mt-1 text-[11px] text-[#8A8985] font-mono">
+                      <span className="inline-flex items-center gap-1">
+                        <Clock className="w-3 h-3" />
+                        {formatHourMinute(run.createdAt)}
+                      </span>
+                      <span className="text-[#DFDFDD]">{run.newFound} novos</span>
+                      {run.skippedContacted > 0 && (
+                        <span>{run.skippedContacted} já conhecidos</span>
+                      )}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onSearchAgain(run.city, run.niche, run.requestedLimit)}
+                    className="px-2 py-1 rounded bg-white/[0.07] hover:bg-white/[0.14] text-[11px] font-medium text-[#EFEFEF] shrink-0 transition-colors cursor-pointer"
+                  >
+                    Buscar mais
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
 

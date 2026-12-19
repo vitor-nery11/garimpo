@@ -1,12 +1,15 @@
+import io
+import json
+import zipfile
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_evolution_service, get_redis_service
 from app.core.security import is_masked_secret, mask_secret
-from app.db.session import get_db
+from app.db.session import Base, get_db
 from app.models.lead import BrainSettings, Lead, Message
 from app.schemas.settings import (
     BrainConfigSchema,
@@ -32,7 +35,7 @@ from app.services.prospecting_service import (
 )
 from app.services.rag_service import retrieve_relevant_chunks
 from app.services.redis_service import RedisService
-from app.worker.templates import choose_first_message
+from app.worker.templates import choose_first_message, choose_service_opening
 
 router = APIRouter(tags=['Configurações & Conexões'])
 
@@ -191,10 +194,36 @@ async def test_brain_chat(
         stage='em_conversa_ia',
         ai_active=True,
     )
+    service_focus_map = {
+        'site': (
+            'SERVIÇO-ALVO NESTE TESTE: SITE / PÁGINA RÁPIDA NO GOOGLE. '
+            'Foque a conversa em presença no Google local, credibilidade e página rápida com botão pro WhatsApp. '
+            'Só mencione agendamento/automação se o próprio lead citar dor de agenda ou atendimento.'
+        ),
+        'agendamento_whatsapp': (
+            'SERVIÇO-ALVO NESTE TESTE: AGENDAMENTO ONLINE + CONFIRMAÇÃO E LEMBRETE NO WHATSAPP. '
+            'Foque a conversa em faltas na agenda, desmarques de última hora e tempo perdido confirmando horários manualmente.'
+        ),
+        'triagem_ia': (
+            'SERVIÇO-ALVO NESTE TESTE: ATENDENTE / TRIAGEM COM IA NO WHATSAPP. '
+            'Foque a conversa em demora para responder, mensagens fora do horário comercial (noite/fim de semana) e dúvidas repetitivas.'
+        ),
+        'automacao_sistema': (
+            'SERVIÇO-ALVO NESTE TESTE: AUTOMAÇÃO INTERNA / SISTEMA WEB SOB MEDIDA. '
+            'Foque a conversa em processos manuais, planilhas, integrações entre ferramentas (CRM/WhatsApp/NF-e) e leitura de documentos.'
+        ),
+    }
+    focus_note = service_focus_map.get(payload.target_service, '')
+    problem_solved_text = (
+        f'{payload.problem_solved}\n\n{focus_note}'
+        if focus_note
+        else payload.problem_solved
+    )
+
     simulated_brain = BrainSettings(
         id=1,
         persona_prompt=payload.persona_prompt,
-        problem_solved=payload.problem_solved,
+        problem_solved=problem_solved_text,
         common_objections=payload.common_objections,
         handoff_triggers=payload.handoff_triggers,
         templates=[],
@@ -265,11 +294,18 @@ async def preview_brain_opening(
         stage='na_fila',
         ai_active=True,
     )
-    opening = choose_first_message(
-        simulated_lead,
-        payload.templates or brain.templates,
-        payload.variation_index,
-    )
+    if payload.target_service and payload.target_service != 'geral':
+        opening = choose_service_opening(
+            simulated_lead,
+            payload.target_service,
+            payload.variation_index,
+        )
+    else:
+        opening = choose_first_message(
+            simulated_lead,
+            payload.templates or brain.templates,
+            payload.variation_index,
+        )
     return BrainTestOpeningResponse(opening_message=opening)
 
 
@@ -359,4 +395,39 @@ async def test_brain_whatsapp(
         lead_id=lead.id,
         phone=clean_phone,
         opening_message=opening,
+    )
+
+
+@router.get('/settings/backup')
+async def download_database_backup(
+    db: AsyncSession = Depends(get_db),
+) -> Response:
+    """Export all ORM tables as a compressed JSON backup archive (.zip)."""
+    now = datetime.now(timezone.utc)
+    tables_dump: dict[str, list[dict[str, object]]] = {}
+
+    for table in Base.metadata.sorted_tables:
+        result = await db.execute(select(table))
+        tables_dump[table.name] = [dict(row) for row in result.mappings().all()]
+
+    payload = {
+        'exported_at': now.isoformat(),
+        'format': 'garimpo-json-backup-v1',
+        'tables': tables_dump,
+    }
+    json_bytes = json.dumps(
+        payload, ensure_ascii=False, indent=2, default=str
+    ).encode('utf-8')
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, mode='w', compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr('garimpo_backup.json', json_bytes)
+
+    filename = f'garimpo_backup_{now.strftime("%Y-%m-%d_%H%M%S")}.zip'
+    return Response(
+        content=buf.getvalue(),
+        media_type='application/zip',
+        headers={
+            'Content-Disposition': f'attachment; filename="{filename}"',
+        },
     )

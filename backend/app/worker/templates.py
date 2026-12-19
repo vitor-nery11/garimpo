@@ -299,7 +299,7 @@ def render_first_message(template_text: str, lead: Lead) -> str:
     return text
 
 
-DEFAULT_SENDER_INTRO = 'Aqui é a Rebeca, assistente virtual da Virtus Solutions.'
+DEFAULT_SENDER_INTRO = 'Aqui é a Rebeca, da Virtus Solutions.'
 
 
 def _niche_pain_variations(
@@ -669,7 +669,7 @@ def choose_first_message(
                 ),
                 (
                     f'Olá! {DEFAULT_SENDER_INTRO} Encontrei {art} {short_name} aqui em {short_city} no Google e notei '
-                    f'que o perfil usa apenas link externo/rede social. Pergunta rápida sem compromisso: '
+                    f'que o perfil usa apenas link externo/rede social. Pergunta rápida: '
                     f'hoje vocês têm interesse em captar mais pedidos vindos do Google ou a agenda já está no limite?'
                 ),
                 (
@@ -723,7 +723,7 @@ def choose_first_message(
         fallbacks = (
             [
                 f'{intro_greeting} Encontrei seu perfil aqui em {short_city} no Google{rating_proof} e notei que ainda está sem site oficial vinculado. Hoje a maioria dos clientes chega por indicação mesmo?',
-                f'{intro_greeting} Vi seu perfil no Google Maps aqui em {short_city} e notei que ainda está sem site próprio vinculado. Pergunta rápida sem compromisso: hoje você tem interesse em atrair mais contatos vindos do Google ou a agenda já está no limite?',
+                f'{intro_greeting} Vi seu perfil no Google Maps aqui em {short_city} e notei que ainda está sem site próprio vinculado. Pergunta rápida: hoje você tem interesse em atrair mais contatos vindos do Google ou a agenda já está no limite?',
                 f'Oi, {short_name}! {DEFAULT_SENDER_INTRO} Pesquisando {niche_natural} em {short_city} encontrei seu perfil no Google, mas sem link de site próprio. Quem te acha pelo Google hoje já chama pronto pra agendar ou costuma chegar cheio de dúvidas?',
                 f'Olá, {short_name}, tudo certo? {DEFAULT_SENDER_INTRO} Vi seu perfil no Google Maps em {short_city} sem página oficial conectada. Hoje sua captação de novos clientes depende mais de indicação e redes sociais?',
                 f'Oi, {short_name}! Tudo bem? {DEFAULT_SENDER_INTRO} Notei no Google aqui de {short_city} que seu perfil ainda não tem um site oficial ligado a ele. Você já pensou em deixar uma página rápida estruturada {timing_phrase} para trazer contatos direto pro WhatsApp?',
@@ -731,7 +731,7 @@ def choose_first_message(
             if is_solo
             else [
                 f'{intro_greeting} no Google{rating_proof} e notei que o perfil ainda está sem um site oficial vinculado. Hoje a maioria dos clientes chega por indicação e redes sociais mesmo?',
-                f'Olá! {DEFAULT_SENDER_INTRO} Vi {art} {short_name} no Google Maps aqui em {short_city} e notei que ainda não têm um site próprio ligado ao perfil. Pergunta rápida sem compromisso: hoje vocês têm interesse em atrair mais pedidos vindos do Google ou a agenda já está no limite?',
+                f'Olá! {DEFAULT_SENDER_INTRO} Vi {art} {short_name} no Google Maps aqui em {short_city} e notei que ainda não têm um site próprio ligado ao perfil. Pergunta rápida: hoje vocês têm interesse em atrair mais pedidos vindos do Google ou a agenda já está no limite?',
                 f'Oi, pessoal {prep_de} {short_name}! {DEFAULT_SENDER_INTRO} Pesquisando {niche_natural} em {short_city} encontrei o perfil de vocês no Google, mas sem site oficial vinculado. Hoje a maioria dos contatos chega por indicação e Instagram mesmo?',
                 f'Olá, tudo bem? {DEFAULT_SENDER_INTRO} Encontrei {art} {short_name} no Google em {short_city} e vi que o perfil ainda não leva para um site próprio. Quem encontra vocês pelo Google hoje já chega pronto pra agendar ou costuma tirar muitas dúvidas antes?',
                 f'Oi! Tudo certo por aí? {DEFAULT_SENDER_INTRO} Vi o perfil {prep_de} {short_name} aqui em {short_city} no Maps sem site conectado. Vocês têm planos de fortalecer a captação pelo Google {timing_phrase}?',
@@ -758,3 +758,69 @@ def choose_first_message(
     pool = non_contradictory or templates
     chosen = pool[sent_today % len(pool)]
     return render_first_message(chosen.get('content', ''), lead)
+
+
+def choose_service_opening(
+    lead: Lead,
+    target_service: str,
+    variation_index: int = 0,
+) -> str:
+    """Return a short, humanized opening message tailored to a specific service."""
+    short_city = clean_city_name(lead.city)
+    short_name = clean_company_name(lead.company_name, short_city)
+    niche_natural = (lead.niche or '').strip().lower() or 'serviços locais'
+    is_solo = is_personal_professional_name(lead.company_name, short_city)
+    art = article_for_company(short_name)
+    prep_de = 'de' if is_solo else ('do' if art == 'o' else 'da')
+
+    if is_solo:
+        pools: dict[str, list[str]] = {
+            'site': [
+                f'Oi, {short_name}! Estava procurando {niche_natural} aqui em {short_city} no Google e vi seu perfil. Hoje quem ainda não te segue no Instagram consegue te achar fácil por lá?',
+                f'Olá, {short_name}, tudo bem? Vi seu perfil aqui em {short_city}. Hoje a maioria dos seus clientes novos chega por indicação ou já vem bastante gente pelo Google?',
+                f'Oi, {short_name}! Reparei que no Google aqui de {short_city} você ainda não tem uma página própria. Já pensou em ter uma página simples só pro pessoal cair direto no seu WhatsApp?',
+            ],
+            'agendamento_whatsapp': [
+                f'Oi, {short_name}! Vi seu perfil no Google aqui em {short_city}. Hoje quando o cliente marca pelo WhatsApp costuma aparecer certinho ou rola bastante falta em cima da hora?',
+                f'Olá, {short_name}, tudo bem? Você confirma os horários da agenda na mão mesmo, um por um no WhatsApp, entre um atendimento e outro?',
+                f'Oi, {short_name}! Quando alguém desmarca ou esquece do horário, você consegue encaixar outro fácil ou acaba ficando buraco na agenda?',
+            ],
+            'triagem_ia': [
+                f'Oi, {short_name}, tudo bem? Quando alguém manda mensagem à noite ou no fim de semana aí em {short_city}, você consegue responder ou fica só pro dia seguinte?',
+                f'Olá, {short_name}! Vi seu perfil aqui em {short_city}. Você perde muito tempo respondendo as mesmas dúvidas básicas no WhatsApp (valor, endereço, horário)?',
+                f'Oi, {short_name}! Em dia corrido, quando você tá atendendo, o WhatsApp acumula bastante mensagem ou você consegue dar conta?',
+            ],
+            'automacao_sistema': [
+                f'Oi, {short_name}, tudo bem? Hoje seu controle de atendimentos e orçamentos já roda em sistema ou ainda tem bastante coisa em planilha e WhatsApp?',
+                f'Olá, {short_name}! Na sua rotina tem alguma tarefa chata e repetitiva (tipo passar dado de um lugar pro outro) que toma tempo todo dia?',
+                f'Oi, {short_name}! Quando chega um contato novo pelo WhatsApp, ele já fica organizado em algum lugar ou você anota tudo na mão mesmo?',
+            ],
+        }
+    else:
+        pools = {
+            'site': [
+                f'Oi, pessoal {prep_de} {short_name}! Estava procurando {niche_natural} aqui em {short_city} no Google e vi vocês. Hoje quem ainda não conhece vocês no Instagram consegue achar fácil por lá?',
+                f'Olá, tudo bem? Vi {art} {short_name} aqui em {short_city}. Pergunta rápida: hoje a maioria dos clientes novos vem de indicação ou já chega bastante gente pelo Google?',
+                f'Oi, pessoal {prep_de} {short_name}! Reparei que no Google aqui de {short_city} vocês ainda não têm uma página própria. Vocês já pensaram em ter uma página simples só pro pessoal cair direto no WhatsApp?',
+            ],
+            'agendamento_whatsapp': [
+                f'Oi, pessoal {prep_de} {short_name}! Vi vocês no Google aqui em {short_city}. Hoje quando o cliente marca pelo WhatsApp costuma aparecer certinho ou rola bastante falta em cima da hora?',
+                f'Olá, tudo bem? Estava vendo {niche_natural} aqui em {short_city} e fiquei numa dúvida: hoje vocês confirmam os horários da agenda na mão mesmo, um por um no WhatsApp?',
+                f'Oi, equipe {prep_de} {short_name}! Vi o perfil de vocês em {short_city}. Quando alguém desmarca ou esquece do horário, vocês conseguem encaixar outro cliente fácil ou acaba ficando buraco na agenda?',
+            ],
+            'triagem_ia': [
+                f'Oi, pessoal {prep_de} {short_name}! Tudo bem? Quando alguém manda mensagem à noite ou no fim de semana aí em {short_city}, alguém consegue responder ou fica só pro dia seguinte?',
+                f'Olá, equipe {prep_de} {short_name}! Vi vocês no Google aqui em {short_city}. Hoje o pessoal perde muito tempo respondendo as mesmas dúvidas básicas no WhatsApp (preço, endereço, horário)?',
+                f'Oi, tudo bem? Pergunta rápida pra {short_name}: em horário de pico, quando a equipe tá atendendo, o WhatsApp acumula bastante ou alguém fica só por conta dele?',
+            ],
+            'automacao_sistema': [
+                f'Oi, pessoal {prep_de} {short_name}! Tudo bem? Vi o trabalho de vocês aqui em {short_city}. Hoje o controle de pedidos e atendimentos já roda em sistema ou ainda tem bastante coisa em planilha e WhatsApp?',
+                f'Olá, equipe {prep_de} {short_name}! Pergunta rápida: hoje na rotina de vocês tem alguma tarefa chata e repetitiva (tipo passar dado de um lugar pro outro) que toma tempo todo dia?',
+                f'Oi, tudo bem? Vi {art} {short_name} aqui em {short_city}. Quando chega um contato novo, ele já cai organizado pro time atender ou alguém precisa ficar anotando tudo na mão?',
+            ],
+        }
+
+    chosen_pool = pools.get(target_service)
+    if not chosen_pool:
+        return choose_first_message(lead, [], variation_index)
+    return chosen_pool[variation_index % len(chosen_pool)]
