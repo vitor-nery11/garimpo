@@ -192,7 +192,7 @@ export function DailyProspectingHistoryPanel({
       if (keys.size >= 7) break;
       keys.add(k);
     }
-    if (selectedDay) keys.add(selectedDay);
+    if (selectedDay && selectedDay !== '__last7__') keys.add(selectedDay);
     return Array.from(keys).sort((a, b) => b.localeCompare(a));
   }, [dayCounts, selectedDay, todayKey, yesterdayKey]);
 

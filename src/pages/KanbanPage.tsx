@@ -79,19 +79,54 @@ function formatElapsed(minutes: number, stage: FunnelStage): string {
 export function KanbanPage() {
   const { leads, moveLeadStage, retryLeadDispatch, openLeadInChat, pushToast } = useGarimpo();
   const [searchQuery, setSearchQuery] = useState('');
+  const [quickFilter, setQuickFilter] = useState<'all' | 'errors' | 'paused' | 'meetings'>('all');
+  const [showClosedColumn, setShowClosedColumn] = useState(false);
   const [draggedLeadId, setDraggedLeadId] = useState<string | null>(null);
   const [dragOverStage, setDragOverStage] = useState<FunnelStage | null>(null);
 
+  const funnelStats = useMemo(() => {
+    const assumir = leads.filter((l) => l.stage === 'assumir_conversa').length;
+    const meetings = leads.filter((l) => Boolean(l.meetingScheduled)).length;
+    const errors = leads.filter((l) => Boolean(l.dispatchError)).length;
+    const closedLeads = leads.filter((l) => l.stage === 'proposta_fechado' || l.dealClosed);
+    const closedValue = closedLeads.reduce((acc, l) => acc + (l.dealValue ?? 0), 0);
+    const closedColTotal = leads
+      .filter((l) => l.stage === 'proposta_fechado')
+      .reduce((acc, l) => acc + (l.dealValue ?? 0), 0);
+    const dismissedCount = leads.filter((l) => l.stage === 'sem_interesse').length;
+    return {
+      assumir,
+      meetings,
+      errors,
+      closedCount: leads.filter((l) => Boolean(l.dealClosed)).length,
+      closedValue,
+      closedColTotal,
+      dismissedCount,
+    };
+  }, [leads]);
+
   const filteredLeads = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return leads;
-    return leads.filter(
-      (l) =>
+    return leads.filter((l) => {
+      if (quickFilter === 'errors' && !l.dispatchError) return false;
+      if (quickFilter === 'paused' && l.aiActive) return false;
+      if (quickFilter === 'meetings' && !l.meetingScheduled) return false;
+      if (!q) return true;
+      return (
         l.companyName.toLowerCase().includes(q) ||
         l.niche.toLowerCase().includes(q) ||
         l.city.toLowerCase().includes(q)
-    );
-  }, [leads, searchQuery]);
+      );
+    });
+  }, [leads, searchQuery, quickFilter]);
+
+  const visibleColumns = useMemo(
+    () =>
+      showClosedColumn
+        ? KANBAN_COLUMNS
+        : KANBAN_COLUMNS.filter((c) => c.id !== 'sem_interesse'),
+    [showClosedColumn]
+  );
 
   const handleDrop = (targetStage: FunnelStage) => {
     if (!draggedLeadId) return;
@@ -108,33 +143,102 @@ export function KanbanPage() {
   return (
     <div className="space-y-5">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-5 border-b border-[#2B2B2B]">
-        <div>
-          <h2 className="text-[26px] font-semibold tracking-[-0.02em] text-[#EFEFEF] leading-tight">
-            Funil de Vendas
-          </h2>
-          <p className="text-[13.5px] text-[#9B9A97] mt-1">
-            Arraste os cards entre colunas para atualizar a etapa comercial de cada empresa.
-          </p>
+      <div className="space-y-3 pb-4 border-b border-[#2B2B2B]">
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+          <div>
+            <h2 className="text-[26px] font-semibold tracking-[-0.02em] text-[#EFEFEF] leading-tight">
+              Funil de Vendas
+            </h2>
+            <p className="text-[13.5px] text-[#9B9A97] mt-1">
+              Arraste os cards entre colunas ou clique no nome da empresa para abrir a conversa.
+            </p>
+          </div>
+
+          <div className="relative w-full sm:w-64">
+            <Search className="w-3.5 h-3.5 text-[#6F6E69] absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Filtrar empresa, nicho ou cidade..."
+              className="w-full pl-8 pr-3 py-1.5 rounded-md bg-[#202020] border border-[#2F2F2F] text-[13px] text-[#EFEFEF] placeholder:text-[#6F6E69] focus:outline-none focus:border-[#525252]"
+            />
+          </div>
         </div>
 
-        <div className="relative w-full sm:w-64">
-          <Search className="w-3.5 h-3.5 text-[#6F6E69] absolute left-3 top-1/2 -translate-y-1/2" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Filtrar empresa, nicho ou cidade..."
-            className="w-full pl-8 pr-3 py-1.5 rounded-md bg-[#202020] border border-[#2F2F2F] text-[13px] text-[#EFEFEF] placeholder:text-[#6F6E69] focus:outline-none focus:border-[#525252]"
-          />
+        {/* Quick Summary + One-Click Filters */}
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#202020] border border-[#2C2C2C] text-[#B4B4B2]">
+              <span className="w-1.5 h-1.5 rounded-full bg-[#F2A36B]" />
+              Assumir agora:{' '}
+              <strong className="font-mono text-[#F2A36B]">{funnelStats.assumir}</strong>
+            </span>
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#202020] border border-[#2C2C2C] text-[#B4B4B2]">
+              <CalendarCheck className="w-3.5 h-3.5 text-[#7BB5E8]" />
+              Reuniões:{' '}
+              <strong className="font-mono text-[#EFEFEF]">{funnelStats.meetings}</strong>
+            </span>
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#202020] border border-[#2C2C2C] text-[#B4B4B2]">
+              <BadgeCheck className="w-3.5 h-3.5 text-[#7CC49A]" />
+              Fechados:{' '}
+              <strong className="font-mono text-[#7CC49A]">
+                {funnelStats.closedCount}
+                {funnelStats.closedValue > 0
+                  ? ` · R$ ${funnelStats.closedValue.toLocaleString('pt-BR')}`
+                  : ''}
+              </strong>
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            {(
+              [
+                { id: 'all', label: 'Todos' },
+                { id: 'meetings', label: 'Reuniões' },
+                { id: 'paused', label: 'IA pausada' },
+                ...(funnelStats.errors > 0
+                  ? [{ id: 'errors' as const, label: `Com erro (${funnelStats.errors})` }]
+                  : []),
+              ] as Array<{ id: 'all' | 'errors' | 'paused' | 'meetings'; label: string }>
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setQuickFilter(opt.id)}
+                className={`px-2.5 py-1 rounded-md border text-[11.5px] transition-colors cursor-pointer ${
+                  quickFilter === opt.id
+                    ? opt.id === 'errors'
+                      ? 'bg-[#3B2322] border-[#6E3D39] text-[#F19A96]'
+                      : 'bg-white/[0.1] border-[#444444] text-[#EFEFEF]'
+                    : 'bg-[#1E1E1E] border-[#2C2C2C] text-[#8A8985] hover:text-[#EFEFEF]'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+
+            <button
+              type="button"
+              onClick={() => setShowClosedColumn((v) => !v)}
+              className={`px-2.5 py-1 rounded-md border text-[11.5px] transition-colors cursor-pointer ${
+                showClosedColumn
+                  ? 'bg-[#3B2322]/60 border-[#5B3432] text-[#F19A96]'
+                  : 'bg-[#1E1E1E] border-[#2C2C2C] text-[#8A8985] hover:text-[#EFEFEF]'
+              }`}
+            >
+              Encerrados ({funnelStats.dismissedCount})
+            </button>
+          </div>
         </div>
       </div>
 
       {/* Notion Board View */}
       <div className="flex gap-3.5 overflow-x-auto pb-4 items-start">
-        {KANBAN_COLUMNS.map((col) => {
+        {visibleColumns.map((col) => {
           const colLeads = filteredLeads.filter((l) => l.stage === col.id);
           const isDropTarget = dragOverStage === col.id;
+          const isHotAttention = col.id === 'assumir_conversa' && colLeads.length > 0;
 
           return (
             <div
@@ -150,10 +254,12 @@ export function KanbanPage() {
                 e.preventDefault();
                 handleDrop(col.id);
               }}
-              className={`w-72 shrink-0 rounded-lg border transition-colors flex flex-col max-h-[calc(100vh-12.5rem)] ${
+              className={`w-72 shrink-0 rounded-lg border transition-colors flex flex-col max-h-[calc(100vh-14.5rem)] ${
                 isDropTarget
                   ? 'border-[#525252] bg-[#242424]'
-                  : 'border-transparent bg-[#1E1E1E]'
+                  : isHotAttention
+                    ? 'border-[#5E3E2A] bg-[#221D1A]'
+                    : 'border-transparent bg-[#1E1E1E]'
               }`}
             >
               {/* Notion Column Header */}
@@ -169,6 +275,11 @@ export function KanbanPage() {
                     {colLeads.length}
                   </span>
                 </div>
+                {col.id === 'proposta_fechado' && funnelStats.closedColTotal > 0 && (
+                  <span className="text-[11px] font-mono text-[#7CC49A] shrink-0">
+                    R$ {funnelStats.closedColTotal.toLocaleString('pt-BR')}
+                  </span>
+                )}
               </div>
 
               {/* Cards List */}
@@ -231,15 +342,29 @@ function KanbanCard({
     >
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
-          <h4 className="text-[13.5px] font-medium text-[#EFEFEF] leading-snug truncate">
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onOpenChat();
+            }}
+            className="text-left text-[13.5px] font-medium text-[#EFEFEF] hover:text-white hover:underline leading-snug truncate block w-full cursor-pointer"
+            title="Abrir conversa"
+          >
             {lead.companyName}
-          </h4>
+          </button>
           <p className="text-xs text-[#8A8985] truncate mt-0.5">
             {lead.niche} · {lead.city}
           </p>
         </div>
         <GripVertical className="w-3.5 h-3.5 text-[#555552] group-hover:text-[#9B9A97] shrink-0 mt-0.5" />
       </div>
+
+      {lead.stage === 'assumir_conversa' && lead.handoffSummary && (
+        <p className="text-[11.5px] text-[#E9C298] bg-[#2E2219] border border-[#4D3424] rounded px-2 py-1.5 line-clamp-2 leading-snug">
+          {lead.handoffSummary}
+        </p>
+      )}
 
       <div className="flex flex-wrap items-center gap-1.5">
         <DiagnosticBadge diagnostic={lead.diagnostic} compact />
@@ -308,7 +433,7 @@ function KanbanCard({
             onChange={(e) => onStageSelect(e.target.value as FunnelStage)}
             onClick={(e) => e.stopPropagation()}
             aria-label={`Mover ${lead.companyName} para coluna`}
-            className="bg-[#1E1E1E] border border-[#333333] text-[11px] text-[#B4B4B2] rounded px-1.5 py-0.5 focus:outline-none focus:border-[#525252] max-w-[92px]"
+            className="opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity bg-[#1E1E1E] border border-[#333333] text-[11px] text-[#B4B4B2] rounded px-1.5 py-0.5 focus:outline-none focus:border-[#525252] max-w-[92px]"
           >
             {KANBAN_COLUMNS.map((c) => (
               <option key={c.id} value={c.id}>
