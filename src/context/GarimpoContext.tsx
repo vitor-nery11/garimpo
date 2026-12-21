@@ -99,7 +99,15 @@ interface GarimpoContextValue {
     options?: ProspectingSearchOptions
   ) => void;
   cancelProspectingSearch: () => void;
-  sendCandidatesToQueue: (candidateIds: string[]) => void;
+  sendCandidatesToQueue: (
+    candidateIds: string[],
+    targetService?:
+      | 'geral'
+      | 'site'
+      | 'agendamento_whatsapp'
+      | 'triagem_ia'
+      | 'automacao_sistema'
+  ) => void;
   // Kanban & DLQ
   moveLeadStage: (leadId: string, newStage: FunnelStage) => void;
   retryLeadDispatch: (leadId: string) => Promise<void>;

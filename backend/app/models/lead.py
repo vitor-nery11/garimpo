@@ -37,6 +37,9 @@ class Lead(Base):
     website_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
     instagram_handle: Mapped[str | None] = mapped_column(String(120), nullable=True)
     diagnostic: Mapped[str] = mapped_column(String(32), nullable=False, default='sem_site')
+    target_service: Mapped[str] = mapped_column(
+        String(40), nullable=False, default='geral', server_default='geral'
+    )
     stage: Mapped[str] = mapped_column(String(32), nullable=False, default='na_fila', index=True)
     ai_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     handoff_summary: Mapped[str | None] = mapped_column(Text, nullable=True)

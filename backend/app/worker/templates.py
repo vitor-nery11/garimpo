@@ -514,7 +514,11 @@ def _niche_pain_variations(
 def choose_first_message(
     lead: Lead, templates: list[dict[str, str]], sent_today: int
 ) -> str:
-    """Pick a factually accurate, non-repetitive opening based on diagnostic, website, and real rating."""
+    """Pick a factually accurate, non-repetitive opening based on target_service, diagnostic, website, and real rating."""
+    target_service = getattr(lead, 'target_service', None) or 'geral'
+    if target_service in ('site', 'agendamento_whatsapp', 'triagem_ia', 'automacao_sistema'):
+        return choose_service_opening(lead, target_service, sent_today)
+
     short_city = clean_city_name(lead.city)
     short_name = clean_company_name(lead.company_name, short_city)
     # Require >= 8 real reviews before praising rating (avoids praising 0–5 review profiles!)

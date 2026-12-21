@@ -19,6 +19,7 @@ from app.services.sdr.guards import (
     detect_ivr_commercial_option,
     detect_polite_rejection,
     is_away_or_wait_auto_reply,
+    is_short_wait_ack,
     is_bot_loop_or_deadend_ivr,
     merge_conversation_turns,
     sanitize_ai_reply,
@@ -86,6 +87,14 @@ class AiSdrService:
                 action='ignore',
                 reason='auto_reply_ausencia',
                 provider_used='auto_reply_filter',
+                model_used='rule',
+            )
+
+        if is_short_wait_ack(history):
+            return AiDecision(
+                action='ignore',
+                reason='ack_while_waiting',
+                provider_used='wait_ack_filter',
                 model_used='rule',
             )
 

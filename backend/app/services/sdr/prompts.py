@@ -58,6 +58,29 @@ def build_system_prompt(
         else f'- Horário local agora: {now_brt.strftime("%H:%M")}\n'
     )
 
+    service_focus_map = {
+        'site': (
+            '\nSERVIÇO-ALVO DEFINIDO NA PROSPECÇÃO: SITE / PÁGINA RÁPIDA NO GOOGLE.\n'
+            '- Foque a conversa em presença no Google local, credibilidade e página rápida com botão pro WhatsApp.\n'
+            '- Só mencione agendamento/automação se o próprio lead citar dor de agenda ou atendimento.\n'
+        ),
+        'agendamento_whatsapp': (
+            '\nSERVIÇO-ALVO DEFINIDO NA PROSPECÇÃO: AGENDAMENTO ONLINE + CONFIRMAÇÃO E LEMBRETE NO WHATSAPP.\n'
+            '- Foque a conversa em faltas na agenda, desmarques de última hora e tempo perdido confirmando horários manualmente.\n'
+        ),
+        'triagem_ia': (
+            '\nSERVIÇO-ALVO DEFINIDO NA PROSPECÇÃO: ATENDENTE / TRIAGEM COM IA NO WHATSAPP.\n'
+            '- Foque a conversa em demora para responder, mensagens fora do horário comercial (noite/fim de semana) e dúvidas repetitivas.\n'
+        ),
+        'automacao_sistema': (
+            '\nSERVIÇO-ALVO DEFINIDO NA PROSPECÇÃO: AUTOMAÇÃO INTERNA / SISTEMA WEB SOB MEDIDA.\n'
+            '- Foque a conversa em processos manuais, planilhas, integrações entre ferramentas (CRM/WhatsApp/NF-e) e controle organizado.\n'
+        ),
+    }
+    service_focus_block = service_focus_map.get(
+        getattr(lead, 'target_service', None) or 'geral', ''
+    )
+
     return (
         f'{brain.persona_prompt}\n\n'
         f'PROBLEMA QUE RESOLVEMOS:\n{brain.problem_solved}\n\n'
@@ -70,6 +93,7 @@ def build_system_prompt(
         f'- Diagnóstico do Site: {lead.diagnostic}\n'
         f'{time_hint}'
         f'{rating_line}'
+        f'{service_focus_block}'
         f'{season_block}'
         f'{rag_block}\n'
         'MÉTODO DE CONDUÇÃO — FECHAMENTO INVERTIDO:\n'
@@ -77,7 +101,7 @@ def build_system_prompt(
         '- NUNCA comece com preenchimentos genéricos vazios ("Entendo, o Instagram traz bastante gente", '
         '"Isso gera bastante troca de mensagem, né?", "Que ótimo!", "Legal!"). Use diretamente a fala '
         'curta do cliente para aprofundar o diagnóstico.\n'
-        '- NUNCA repita a mesma pergunta nem a mesma abertura que você já mandou no histórico. '
+        '- NUNCA repita a mesma pergunta nem a mesma abertura que você já mandou no histórico (nem com palavras diferentes — ex.: se a 1ª mensagem já perguntou sobre faltas/desmarques, NÃO pergunte sobre faltas/cancelamentos de novo; avance para outro ângulo ou para quem cuida do atendimento). '
         'Se o lead apenas cumprimentou (ex.: "Bom dia", "Tudo e você?") após você já ter feito a pergunta diagnóstica, '
         'responda o cumprimento de forma leve e avance mudando o ângulo ou indo direto ao ponto sem copiar a frase anterior.\n'
         '- Conduza em 4 passos naturais, sempre com mensagens curtas (máx. 2–3 frases) e no máximo 1 pergunta leve por turno:\n'

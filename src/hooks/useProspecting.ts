@@ -488,7 +488,15 @@ export function useProspecting({
   );
 
   const sendCandidatesToQueue = useCallback(
-    (candidateIds: string[]) => {
+    (
+      candidateIds: string[],
+      targetService:
+        | 'geral'
+        | 'site'
+        | 'agendamento_whatsapp'
+        | 'triagem_ia'
+        | 'automacao_sistema' = 'geral'
+    ) => {
       const selected = searchResults.filter(
         (c) => candidateIds.includes(c.id) && !c.alreadyQueued
       );
@@ -497,7 +505,7 @@ export function useProspecting({
       if (backendMode === 'api') {
         void (async () => {
           try {
-            const res = await garimpoApi.enqueueProspects(selected);
+            const res = await garimpoApi.enqueueProspects(selected, targetService);
             setSearchResults((prev) =>
               prev.map((c) =>
                 candidateIds.includes(c.id) ? { ...c, alreadyQueued: true } : c

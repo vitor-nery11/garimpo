@@ -128,6 +128,9 @@ export function ProspectingPage() {
   const [viewMode, setViewMode] = useState<ProspectingViewMode>('search');
   const [city, setCity] = useState('São Paulo');
   const [niche, setNiche] = useState('Clínica Odontológica');
+  const [targetService, setTargetService] = useState<
+    'geral' | 'site' | 'agendamento_whatsapp' | 'triagem_ia' | 'automacao_sistema'
+  >('geral');
   const [limit, setLimit] = useState<number>(15);
   const [onlyHot, setOnlyHot] = useState<boolean>(false);
   const [auditWebsites, setAuditWebsites] = useState<boolean>(true);
@@ -320,7 +323,7 @@ export function ProspectingPage() {
 
   const handleBatchSend = () => {
     if (selectedIds.length === 0) return;
-    sendCandidatesToQueue(selectedIds);
+    sendCandidatesToQueue(selectedIds, targetService);
     setSelectedIds([]);
   };
 
@@ -464,7 +467,7 @@ export function ProspectingPage() {
 
             {/* Primary Search Row */}
             <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5">
-              <div className="md:col-span-4 space-y-1">
+              <div className="md:col-span-3 space-y-1">
                 <label className="block text-[11.5px] text-[#9B9A97]">Cidade / Bairro</label>
                 <div className="relative">
                   <MapPin className="w-3.5 h-3.5 text-[#6F6E69] absolute left-3 top-1/2 -translate-y-1/2" />
@@ -472,13 +475,13 @@ export function ProspectingPage() {
                     type="text"
                     value={city}
                     onChange={(e) => setCity(e.target.value)}
-                    placeholder="Ex: Ilhéus, Centro"
+                    placeholder="Ex: Vitória da Conquista"
                     className="w-full pl-8 pr-3 py-2 rounded-md bg-[#191919] border border-[#2F2F2F] text-[13.5px] text-[#EFEFEF] placeholder:text-[#6F6E69] focus:outline-none focus:border-[#525252]"
                   />
                 </div>
               </div>
 
-              <div className="md:col-span-4 space-y-1">
+              <div className="md:col-span-3 space-y-1">
                 <label className="block text-[11.5px] text-[#9B9A97]">Nicho de mercado</label>
                 <div className="relative">
                   <Search className="w-3.5 h-3.5 text-[#6F6E69] absolute left-3 top-1/2 -translate-y-1/2" />
@@ -486,10 +489,35 @@ export function ProspectingPage() {
                     type="text"
                     value={niche}
                     onChange={(e) => setNiche(e.target.value)}
-                    placeholder="Ex: clínica odontológica, oficina mecânica"
+                    placeholder="Ex: pet shop, oficina mecânica"
                     className="w-full pl-8 pr-3 py-2 rounded-md bg-[#191919] border border-[#2F2F2F] text-[13.5px] text-[#EFEFEF] placeholder:text-[#6F6E69] focus:outline-none focus:border-[#525252]"
                   />
                 </div>
+              </div>
+
+              <div className="md:col-span-2 space-y-1">
+                <label className="block text-[11.5px] text-[#9B9A97]">Serviço a ofertar</label>
+                <select
+                  value={targetService}
+                  onChange={(e) =>
+                    setTargetService(
+                      e.target.value as
+                        | 'geral'
+                        | 'site'
+                        | 'agendamento_whatsapp'
+                        | 'triagem_ia'
+                        | 'automacao_sistema'
+                    )
+                  }
+                  aria-label="Serviço a ofertar"
+                  className="w-full px-2.5 py-2 rounded-md bg-[#191919] border border-[#2F2F2F] text-[13px] text-[#EFEFEF] focus:outline-none focus:border-[#525252]"
+                >
+                  <option value="geral">Auto (conforme dor)</option>
+                  <option value="site">Site / Página Google</option>
+                  <option value="agendamento_whatsapp">Agendamento + Lembrete</option>
+                  <option value="triagem_ia">Atendente / Triagem IA</option>
+                  <option value="automacao_sistema">Automação / Sistema</option>
+                </select>
               </div>
 
               <div className="md:col-span-2 space-y-1">

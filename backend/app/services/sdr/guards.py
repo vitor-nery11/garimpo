@@ -138,6 +138,10 @@ AWAY_AUTO_REPLY_PHRASES = (
     'em breve responderemos',
     'aguarde, já te atendemos',
     'aguarde, ja te atendemos',
+    'horário de funcionamento',
+    'horario de funcionamento',
+    'temos 2 endereços',
+    'temos 2 enderecos',
     'já te atendemos',
     'ja te atendemos',
     'darmos continuidade',
@@ -612,6 +616,25 @@ def is_away_or_wait_auto_reply(
     if any(phrase in last_lead_text for phrase in AWAY_AUTO_REPLY_PHRASES):
         return True
 
+    if any(
+        greet in last_lead_text
+        for greet in ('agradece seu contato', 'agradecemos pelo seu contato')
+    ) and any(
+        hint in last_lead_text
+        for hint in (
+            'como podemos ajudar',
+            'endereço',
+            'endereco',
+            'horário',
+            'horario',
+            'segunda',
+            'sábado',
+            'sabado',
+            'feriado',
+        )
+    ):
+        return True
+
     last_ai = ai_messages[-1]
     if latest_burst[0].created_at and last_ai.created_at:
         first_reply_delta = (
@@ -623,3 +646,53 @@ def is_away_or_wait_auto_reply(
             return True
 
     return False
+
+
+_WAIT_ACK_AI_PHRASES = (
+    'aguardo seu retorno',
+    'fico no aguardo',
+    'aguardo você',
+    'aguardo voce',
+    'pode verificar com calma',
+    'pode olhar com calma',
+)
+_WAIT_ACK_LEAD_TOKENS = frozenset(
+    {
+        'ok',
+        'okay',
+        'blz',
+        'beleza',
+        'certo',
+        'ta',
+        'tá',
+        'tabom',
+        'show',
+        'combinado',
+        'tranquilo',
+        'valeu',
+        'obrigado',
+        'obrigada',
+        'obg',
+    }
+)
+
+
+def is_short_wait_ack(history: list[Message]) -> bool:
+    """Ignore short acknowledgments ('Ok', 'Certo', 'Blz') sent right after we said we're waiting."""
+    ai_messages = [m for m in history if m.sender in ('ai', 'user')]
+    if not ai_messages:
+        return False
+    latest_burst = _trailing_lead_burst(history)
+    if not latest_burst:
+        return False
+
+    last_ai_text = (ai_messages[-1].text or '').strip().lower()
+    if not any(phrase in last_ai_text for phrase in _WAIT_ACK_AI_PHRASES):
+        return False
+
+    raw = ' '.join((m.text or '').strip().lower() for m in latest_burst)
+    cleaned = re.sub(r'[^\wáéíóúâêôãõç\s]', '', raw).strip()
+    if not cleaned:
+        return False
+    tokens = cleaned.split()
+    return len(tokens) <= 2 and all(tok in _WAIT_ACK_LEAD_TOKENS for tok in tokens)

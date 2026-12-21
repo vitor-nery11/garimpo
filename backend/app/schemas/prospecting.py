@@ -32,6 +32,13 @@ class ProspectingCandidateOut(BaseModel):
     instagram_handle: str | None = None
     maps_url: str | None = None
     diagnostic: SiteDiagnostic
+    target_service: Literal[
+        'geral',
+        'site',
+        'agendamento_whatsapp',
+        'triagem_ia',
+        'automacao_sistema',
+    ] = 'geral'
     rating: float | None = None
     reviews_count: int | None = None
     has_whatsapp: bool = True
@@ -73,6 +80,13 @@ class BatchQueueCandidate(BaseModel):
     website_url: str | None = None
     instagram_handle: str | None = None
     diagnostic: SiteDiagnostic
+    target_service: Literal[
+        'geral',
+        'site',
+        'agendamento_whatsapp',
+        'triagem_ia',
+        'automacao_sistema',
+    ] = 'geral'
     rating: float | None = None
     reviews_count: int | None = None
 

@@ -862,7 +862,15 @@ export const garimpoApi = {
       method: 'DELETE',
     }),
 
-  enqueueProspects: (candidates: ProspectingCandidate[]) =>
+  enqueueProspects: (
+    candidates: ProspectingCandidate[],
+    targetService:
+      | 'geral'
+      | 'site'
+      | 'agendamento_whatsapp'
+      | 'triagem_ia'
+      | 'automacao_sistema' = 'geral'
+  ) =>
     request<{ enqueued_count: number; skipped_duplicates: number; lead_ids: string[] }>(
       '/prospecting/queue',
       {
@@ -877,6 +885,7 @@ export const garimpoApi = {
             website_url: c.websiteUrl ?? null,
             instagram_handle: c.instagramHandle ?? null,
             diagnostic: c.diagnostic,
+            target_service: targetService,
             rating: c.rating,
             reviews_count: c.reviewsCount,
           })),

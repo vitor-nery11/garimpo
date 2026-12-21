@@ -548,6 +548,7 @@ async def enqueue_prospects(
             website_url=item.website_url,
             instagram_handle=item.instagram_handle,
             diagnostic=item.diagnostic,
+            target_service=item.target_service,
             stage='na_fila',
             ai_active=True,
             rating=item.rating,
